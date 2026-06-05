@@ -1016,7 +1016,6 @@ void CServerListManager::SetRegistered ( const bool bIsRegister )
     // it is an URL of a dynamic IP address, the IP address might have
     // changed in the meanwhile.
 
-    // Currently allow only IPv4 for communicating with Directories
     // Use SRV DNS discovery for directory connections, fallback to A/AAAA if none.
 
     const QString strNetworkAddress = NetworkUtil::GetDirectoryAddress ( DirectoryType, strDirectoryAddress );
@@ -1027,7 +1026,7 @@ void CServerListManager::SetRegistered ( const bool bIsRegister )
     // allow hostname resolution and SRV resolution
     const bool bDirectoryAddressValid = NetworkUtil::ResolveAddress (
         strNetworkAddress,
-        false, // IPv4 only at present
+        pServer->IsIPv6Available(),
         this,
         [this, seq] ( const QHostInfo& info, quint16 port ) {
             // check that the request has not been superseded
@@ -1056,8 +1055,8 @@ void CServerListManager::OnHostResolved ( const QHostInfo& info, quint16 port )
         for ( const QHostAddress& HostAddr : info.addresses() )
         {
             // qInfo() << "Resolved network address to" << HostAddr << "for proto" << HostAddr.protocol();
-            if ( HostAddr.protocol() == QAbstractSocket::IPv4Protocol /* ||
-                 ( HostAddr.protocol() == QAbstractSocket::IPv6Protocol && pServer->IsIPv6Available() ) */ )
+            if ( HostAddr.protocol() == QAbstractSocket::IPv4Protocol ||
+                 ( HostAddr.protocol() == QAbstractSocket::IPv6Protocol && pServer->IsIPv6Available() ) )
             {
                 DirectoryAddress = CHostAddress ( HostAddr, port );
 

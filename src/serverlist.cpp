@@ -1066,7 +1066,14 @@ void CServerListManager::OnHostResolved ( const QHostInfo& info, quint16 port )
                 // For a registered server, the server properties are stored in the
                 // very first item in the server list (which is actually no server list
                 // but just one item long for the registered server).
-                pConnLessProtocol->CreateCLRegisterServerExMes ( DirectoryAddress, ServerList[0].LHostAddr, ServerList[0] );
+                if ( HostAddr.protocol() == QAbstractSocket::IPv4Protocol )
+                {
+                    pConnLessProtocol->CreateCLRegisterServerExMes ( DirectoryAddress, ServerPublicIP, ServerList[0] );
+                }
+                else
+                {
+                    pConnLessProtocol->CreateCLRegisterServerExMes ( DirectoryAddress, ServerPublicIP6, ServerList[0] );
+                }
 
                 // start timer for registration timeout - this gets restarted
                 // in OnTimerCLRegisterServerResp on failure

@@ -324,7 +324,7 @@ void CConnectDlg::RequestServerList()
     // time to do it. Note that in case of custom directories we
     // use iCustomDirectoryIndex as an index into the vector.
 
-    // Currently allow only IPv4 for communicating with Directories
+    // Allow both IPv4 and IPv6 for communicating with Directories
 
     const QString strDirectoryAddress =
         NetworkUtil::GetDirectoryAddress ( pSettings->eDirectoryType, pSettings->vstrDirectoryAddress[pSettings->iCustomDirectoryIndex] );
@@ -334,7 +334,7 @@ void CConnectDlg::RequestServerList()
 
     if ( !NetworkUtil::ResolveAddress (
              strDirectoryAddress,
-             false, // IPv4 only at present
+             pClient->IsIPv6Available(),
              this,
              [this, seq] ( const QHostInfo& info, quint16 port ) {
                  // check that the request has not been superseded
@@ -361,8 +361,8 @@ void CConnectDlg::OnHostResolved ( const QHostInfo& info, quint16 port )
     for ( const QHostAddress& HostAddr : info.addresses() )
     {
         // qInfo() << "Resolved network address to" << HostAddr << "for proto" << HostAddr.protocol();
-        if ( HostAddr.protocol() == QAbstractSocket::IPv4Protocol /* ||
-             ( HostAddr.protocol() == QAbstractSocket::IPv6Protocol && pClient->IsIPv6Available() ) */ )
+        if ( HostAddr.protocol() == QAbstractSocket::IPv4Protocol ||
+             ( HostAddr.protocol() == QAbstractSocket::IPv6Protocol && pClient->IsIPv6Available() ) )
         {
             haDirectoryAddress = CHostAddress ( HostAddr, port );
 

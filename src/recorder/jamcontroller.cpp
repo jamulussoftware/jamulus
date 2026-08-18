@@ -57,12 +57,12 @@ CJamController::CJamController ( CServer* pNServer ) :
     pJamRecorder ( nullptr )
 {}
 
-void CJamController::RequestNewRecording()
+void CJamController::RequestNewRecording ( const QString& sessionName )
 {
 
     if ( bRecorderInitialised && bEnableRecording )
     {
-        emit RestartRecorder();
+        emit RestartRecorder ( sessionName );
     }
 }
 

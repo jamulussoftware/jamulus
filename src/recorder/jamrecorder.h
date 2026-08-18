@@ -116,9 +116,9 @@ public:
 
     QString FileName() { return filename; }
 
-private:
-    QString TranslateChars ( const QString& input ) const;
+    static QString TranslateChars ( const QString& input );
 
+private:
     const qint64       startFrame;
     const uint16_t     numChannels;
     QString            name;
@@ -135,7 +135,7 @@ class CJamSession : public QObject
     Q_OBJECT
 
 public:
-    CJamSession ( QDir recordBaseDir );
+    CJamSession ( QDir recordBaseDir, const QString& sessionName = QString() );
 
     virtual ~CJamSession();
 
@@ -197,7 +197,7 @@ public:
     static void SessionDirToReaper ( QString& strSessionDirName, int serverFrameSizeSamples );
 
 private:
-    void Start();
+    void Start ( const QString& sessionName = QString() );
     void ReaperProjectFromCurrentSession();
     void AudacityLofFromCurrentSession();
 
@@ -219,8 +219,9 @@ public slots:
 
     /**
      * @brief Handle request to end one session and start a new one.
+     * @param sessionName Optional name for the session directory
      */
-    void OnTriggerSession();
+    void OnTriggerSession ( const QString& sessionName = QString() );
 
     /**
      * @brief Handle application stopping

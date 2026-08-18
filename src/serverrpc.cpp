@@ -362,13 +362,26 @@ CServerRpc::CServerRpc ( CServer* pServer, CRpcServer* pRpcServer, QObject* pare
 
     /// @rpc_method jamulusserver/startRecording
     /// @brief Starts the server recording.
-    /// @param {object} params - No parameters (empty object).
+    /// @param {string} [params.sessionName] - (optional) Name used in place of "Jam" in the session directory name.
     /// @result {string} result - Always "acknowledged".
     ///  To check if the recording was enabled, call `jamulusserver/getRecorderStatus` again.
     pRpcServer->HandleMethod ( "jamulusserver/startRecording", [=] ( const QJsonObject& params, QJsonObject& response ) {
+        auto jsonSessionName = params["sessionName"];
+        if ( !jsonSessionName.isUndefined() && !jsonSessionName.isString() )
+        {
+            response["error"] = CRpcServer::CreateJsonRpcError ( CRpcServer::iErrInvalidParams, "Invalid params: sessionName is not a string" );
+            return;
+        }
+
         pServer->SetEnableRecording ( true );
+
+        const QString sessionName = jsonSessionName.toString();
+        if ( !sessionName.isEmpty() )
+        {
+            pServer->RequestNewRecording ( sessionName );
+        }
+
         response["result"] = "acknowledged";
-        Q_UNUSED ( params );
     } );
 
     /// @rpc_method jamulusserver/stopRecording
@@ -384,13 +397,19 @@ CServerRpc::CServerRpc ( CServer* pServer, CRpcServer* pRpcServer, QObject* pare
 
     /// @rpc_method jamulusserver/restartRecording
     /// @brief Restarts the recording into a new directory.
-    /// @param {object} params - No parameters (empty object).
+    /// @param {string} [params.sessionName] - (optional) Name used in place of "Jam" in the session directory name.
     /// @result {string} result - Always "acknowledged".
     ///  To check if the recording was restarted or if there is any error, call `jamulusserver/getRecorderStatus` again.
     pRpcServer->HandleMethod ( "jamulusserver/restartRecording", [=] ( const QJsonObject& params, QJsonObject& response ) {
-        pServer->RequestNewRecording();
+        auto jsonSessionName = params["sessionName"];
+        if ( !jsonSessionName.isUndefined() && !jsonSessionName.isString() )
+        {
+            response["error"] = CRpcServer::CreateJsonRpcError ( CRpcServer::iErrInvalidParams, "Invalid params: sessionName is not a string" );
+            return;
+        }
+
+        pServer->RequestNewRecording ( jsonSessionName.toString() );
         response["result"] = "acknowledged";
-        Q_UNUSED ( params );
     } );
 }
 

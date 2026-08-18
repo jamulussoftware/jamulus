@@ -490,7 +490,7 @@ Parameters:
 
 | Name | Type | Description |
 | --- | --- | --- |
-| params | object | No parameters (empty object). |
+| [params.sessionName] | string | (optional) Name used in place of "Jam" in the session directory name. |
 
 Results:
 
@@ -576,7 +576,7 @@ Parameters:
 
 | Name | Type | Description |
 | --- | --- | --- |
-| params | object | No parameters (empty object). |
+| [params.sessionName] | string | (optional) Name used in place of "Jam" in the session directory name. |
 
 Results:
 

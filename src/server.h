@@ -171,7 +171,7 @@ public:
     bool    GetDisableRecording() { return bDisableRecording; }
     QString GetRecorderErrMsg() { return JamController.GetRecorderErrMsg(); }
     bool    GetRecordingEnabled() { return JamController.GetRecordingEnabled(); }
-    void    RequestNewRecording() { JamController.RequestNewRecording(); }
+    void    RequestNewRecording ( const QString& sessionName = QString() ) { JamController.RequestNewRecording ( sessionName ); }
     void    SetRecordingDir ( QString newRecordingDir )
     {
         JamController.SetRecordingDir ( newRecordingDir, iServerFrameSizeSamples, bDisableRecording );

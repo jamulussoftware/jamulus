@@ -62,7 +62,7 @@ public:
     bool           GetRecorderInitialised() { return bRecorderInitialised; }
     QString        GetRecorderErrMsg() { return strRecorderErrMsg; }
     bool           GetRecordingEnabled() { return bEnableRecording; }
-    void           RequestNewRecording();
+    void           RequestNewRecording ( const QString& sessionName = QString() );
     void           SetEnableRecording ( bool bNewEnableRecording, bool isRunning );
     QString        GetRecordingDir() { return strRecordingDir; }
     void           SetRecordingDir ( QString newRecordingDir, int iServerFrameSizeSamples, bool bDisableRecording );
@@ -82,7 +82,7 @@ private:
     QString       strRecorderErrMsg;
 
 signals:
-    void RestartRecorder();
+    void RestartRecorder ( const QString& sessionName );
     void StopRecorder();
     void RecordingSessionStarted ( QString sessionDir );
     void EndRecorderThread();

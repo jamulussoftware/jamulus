@@ -206,6 +206,7 @@ private:
     bool         isRecording;
     CJamSession* currentSession;
     QMutex       ChIdMutex;
+    QString      nextSessionName;
 
 signals:
     void RecordingSessionStarted ( QString sessionDir );
@@ -222,6 +223,11 @@ public slots:
      * @param sessionName Optional name for the session directory
      */
     void OnTriggerSession ( const QString& sessionName = QString() );
+
+    /**
+     * @brief Set the name used each time a session starts.
+     */
+    void OnSetNextSessionName ( const QString& sessionName );
 
     /**
      * @brief Handle application stopping

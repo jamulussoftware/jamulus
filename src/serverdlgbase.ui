@@ -161,6 +161,13 @@
           </widget>
          </item>
          <item>
+          <widget class="QLineEdit" name="edtNewRecordingSessionName">
+           <property name="placeholderText">
+            <string>Optional session name</string>
+           </property>
+          </widget>
+         </item>
+         <item>
           <widget class="QPushButton" name="pbtNewRecording">
            <property name="text">
             <string>New Recording</string>
@@ -357,6 +364,7 @@
   <tabstop>cbxLocationCountry</tabstop>
   <tabstop>chbJamRecorder</tabstop>
   <tabstop>edtCurrentSessionDir</tabstop>
+  <tabstop>edtNewRecordingSessionName</tabstop>
   <tabstop>pbtNewRecording</tabstop>
   <tabstop>tedWelcomeMessage</tabstop>
   <tabstop>cbxLanguage</tabstop>

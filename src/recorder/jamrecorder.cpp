@@ -504,6 +504,11 @@ void CJamRecorder::OnTriggerSession ( const QString& sessionName )
 }
 
 /**
+ * @brief CJamRecorder::OnSetNextSessionName Set the name used each time a session starts
+ */
+void CJamRecorder::OnSetNextSessionName ( const QString& sessionName ) { nextSessionName = sessionName; }
+
+/**
  * @brief CJamRecorder::OnAboutToQuit End any recording and exit thread
  */
 void CJamRecorder::OnAboutToQuit()
@@ -651,7 +656,7 @@ void CJamRecorder::OnFrame ( const int              iChID,
     // Make sure we are ready
     if ( !isRecording )
     {
-        Start();
+        Start ( nextSessionName );
     }
 
     // Start() may have failed, so check again:

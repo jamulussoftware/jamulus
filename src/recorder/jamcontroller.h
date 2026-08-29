@@ -63,6 +63,7 @@ public:
     QString        GetRecorderErrMsg() { return strRecorderErrMsg; }
     bool           GetRecordingEnabled() { return bEnableRecording; }
     void           RequestNewRecording ( const QString& sessionName = QString() );
+    void           SetNextSessionName ( const QString& sessionName );
     void           SetEnableRecording ( bool bNewEnableRecording, bool isRunning );
     QString        GetRecordingDir() { return strRecordingDir; }
     void           SetRecordingDir ( QString newRecordingDir, int iServerFrameSizeSamples, bool bDisableRecording );
@@ -80,9 +81,11 @@ private:
 
     CJamRecorder* pJamRecorder;
     QString       strRecorderErrMsg;
+    QString       strSessionName;
 
 signals:
     void RestartRecorder ( const QString& sessionName );
+    void NextSessionNameChanged ( const QString& sessionName );
     void StopRecorder();
     void RecordingSessionStarted ( QString sessionDir );
     void EndRecorderThread();

@@ -66,6 +66,16 @@ void CJamController::RequestNewRecording ( const QString& sessionName )
     }
 }
 
+void CJamController::SetNextSessionName ( const QString& sessionName )
+{
+    strSessionName = sessionName;
+
+    if ( bRecorderInitialised )
+    {
+        emit NextSessionNameChanged ( sessionName );
+    }
+}
+
 void CJamController::SetEnableRecording ( bool bNewEnableRecording, bool isRunning )
 {
 
@@ -154,6 +164,9 @@ void CJamController::SetRecordingDir ( QString newRecordingDir, int iServerFrame
 
         // from the controller to the recorder
         QObject::connect ( this, &CJamController::RestartRecorder, pJamRecorder, &CJamRecorder::OnTriggerSession );
+
+        QObject::connect ( this, &CJamController::NextSessionNameChanged, pJamRecorder, &CJamRecorder::OnSetNextSessionName );
+        emit NextSessionNameChanged ( strSessionName );
 
         QObject::connect ( this, &CJamController::StopRecorder, pJamRecorder, &CJamRecorder::OnEnd );
 

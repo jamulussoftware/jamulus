@@ -145,9 +145,15 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
                                    tr ( "When checked, the recorder will run while a session is in progress (if set up correctly)." ) );
 
     // new recording
+    edtNewRecordingSessionName->setAccessibleName ( tr ( "New recording session name text box" ) );
+    edtNewRecordingSessionName->setWhatsThis ( "<b>" + tr ( "Session Name" ) + ":</b> " +
+                                               tr ( "Name for the directory of each new recording session. "
+                                                    "If blank, the directory gets the default name." ) );
+
     pbtNewRecording->setAccessibleName ( tr ( "Request new recording button" ) );
     pbtNewRecording->setWhatsThis ( "<b>" + tr ( "New Recording" ) + ":</b> " +
-                                    tr ( "During a recording session, the button can be used to start a new recording." ) );
+                                    tr ( "During a recording session, the button can be used to start a new recording. "
+                                         "If a session name is entered, the new session directory uses that name." ) );
 
     // recorder status
     lblRecorderStatus->setAccessibleName ( tr ( "Recorder status label" ) );
@@ -458,6 +464,8 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
                        &CServerDlg::OnLocationCountryCurrentIndexChanged );
 
     QObject::connect ( cbxLanguage, &CLanguageComboBox::LanguageChanged, this, &CServerDlg::OnLanguageChanged );
+
+    QObject::connect ( edtNewRecordingSessionName, &QLineEdit::editingFinished, this, &CServerDlg::OnNewRecordingSessionNameEditingFinished );
 
     // push buttons
     QObject::connect ( pbtNewRecording, &QPushButton::released, this, &CServerDlg::OnNewRecordingClicked );

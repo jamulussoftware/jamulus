@@ -195,13 +195,14 @@ jobs:
         # Think of this like a foreach loop. Basically runs the steps with every combination of
         # the contents of this.
         config:
-          - config_name:            Android .apk (artifact+codeQL)
+          - config_name:            Android Qt5 .apk (artifact+codeQL)
             target_os:              android
             building_on_os:         ubuntu-22.04
-            base_command:           ./.github/autobuild/android.sh
-            dependency_cache_key:   qt5
+            # override runner environment variables to avoid picking up any pre-installed Android SDK/NDK/Qt versions
+            base_command:           JAVA_HOME= QT_DIR= ANDROID_NDK_ROOT= ANDROID_SDK_ROOT= JAMULUS_ANDROID_STREAM=qt5 ./.github/autobuild/android.sh
             run_codeql:             true
             is_main_build_target:   true
+            dependency_cache_key:   qt5
             # Jamulus.pro needs to count git history length for android versioning:
             checkout_fetch_depth:   '0'
 
@@ -337,13 +338,13 @@ jobs:
           key:                      ${{ matrix.config.target_os }}-${{ hashFiles('.github/autobuild/windows-dependencies.ps1') }}-${{ matrix.config.dependency_cache_key }}
 
       - name:                       Cache Android dependencies
-        if:                         matrix.config.target_os == 'android'
+        if:                         matrix.config.target_os == 'android' && matrix.config.dependency_cache_key == 'qt5'
         uses:                       actions/cache@v6
         with:
           path: |
-            /opt/Qt
-            /opt/android/android-sdk
-            /opt/android/android-ndk
+            ~/qt
+            ~/android-sdk
+            ~/android-ndk
           key:                      ${{ matrix.config.target_os }}-${{ hashFiles('.github/autobuild/android-dependencies_qt5.sh') }}-${{ matrix.config.dependency_cache_key }}
 
       - name:                       Set up build dependencies for ${{ matrix.config.config_name }}
@@ -357,6 +358,21 @@ jobs:
         with:
           languages: 'cpp'
 
+      - name:                       Select Android build modes
+        if:                         matrix.config.target_os == 'android'
+        env:
+          ANDROID_KEYSTORE:         ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEY_ALIAS:        ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run:                        |
+          if [[ -n "${ANDROID_KEYSTORE}" && -n "${ANDROID_KEY_ALIAS}" && -n "${ANDROID_KEYSTORE_PASSWORD}" ]]; then
+            build_modes='debug release'
+          else
+            build_modes=debug
+            echo "::notice::Android release build skipped: signing secrets are unavailable or incomplete."
+          fi
+          echo "BUILD_MODES=${build_modes}" >> "$GITHUB_ENV"
+
       - name:                       Build for ${{ matrix.config.config_name }}
         id:                         build
         run:                        ${{ matrix.config.base_command }} build
@@ -369,6 +385,11 @@ jobs:
           #  For every certificate, export it as base64 encoded string with `base64 -i certificate.p12`
           #  Set the certificates based on the variables below
           JAMULUS_BUILD_VERSION:    ${{ needs.create_release.outputs.build_version }}
+          JAMULUS_ANDROID_PACKAGE_NAME: app.jamulus.jamulus
+          JAMULUS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE }}
+          JAMULUS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          JAMULUS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          JAMULUS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           MACOS_CERTIFICATE_DEV_ID_APPLICATION:        ${{ secrets.MACOS_CERT }} # Base64 encoded Developer ID Application certificate. See https://help.apple.com/xcode/mac/current/#/dev154b28f09
           MACOS_CERTIFICATE_DEV_ID_APPLICATION_PWD:    ${{ secrets.MACOS_CERT_PWD }} # Password protecting secrets.MACOS_CERTIFICATE_DEV_ID_APPLICATION
           MACOS_CERTIFICATE_DEV_ID_APPLICATION_ID:     ${{ secrets.MACOS_CERT_ID }} # Certificate ID of secrets.MACOS_CERTIFICATE_DEV_ID_APPLICATION. If unknown, import secrets.MACOS_CERT into keychain and get the hash via "security find-identity -v"

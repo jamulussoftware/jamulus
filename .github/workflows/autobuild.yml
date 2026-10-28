@@ -206,6 +206,14 @@ jobs:
             # Jamulus.pro needs to count git history length for android versioning:
             checkout_fetch_depth:   '0'
 
+          - config_name:            Android Qt6 ABI APK ZIPs (experimental)
+            target_os:              android
+            building_on_os:         ubuntu-22.04
+            base_command:           JAVA_HOME= QT_DIR= ANDROID_NDK_ROOT= ANDROID_SDK_ROOT= JAMULUS_ANDROID_STREAM=qt6 ./.github/autobuild/android.sh
+            run_codeql:             false
+            dependency_cache_key:   qt6
+            checkout_fetch_depth:   '0'
+
           - config_name:            Linux .deb amd64 (artifacts+codeQL)
             target_os:              linux
             building_on_os:         ubuntu-22.04
@@ -347,6 +355,16 @@ jobs:
             ~/android-ndk
           key:                      ${{ matrix.config.target_os }}-${{ hashFiles('.github/autobuild/android-dependencies_qt5.sh') }}-${{ matrix.config.dependency_cache_key }}
 
+      - name:                       Cache Android Qt6 dependencies
+        if:                         matrix.config.target_os == 'android' && matrix.config.dependency_cache_key == 'qt6'
+        uses:                       actions/cache@v6
+        with:
+          path: |
+            ~/qt
+            ~/android-sdk
+            ~/android-ndk
+          key:                      ${{ matrix.config.target_os }}-${{ hashFiles('.github/autobuild/android-dependencies_qt6.sh') }}-${{ matrix.config.dependency_cache_key }}
+
       - name:                       Set up build dependencies for ${{ matrix.config.config_name }}
         run:                        ${{ matrix.config.base_command }} setup
         env:
@@ -359,7 +377,8 @@ jobs:
           languages: 'cpp'
 
       - name:                       Select Android build modes
-        if:                         matrix.config.target_os == 'android'
+        if:                         matrix.config.target_os == 'android' &&
+                                    matrix.config.dependency_cache_key == 'qt5'
         env:
           ANDROID_KEYSTORE:         ${{ secrets.ANDROID_KEYSTORE }}
           ANDROID_KEY_ALIAS:        ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -385,11 +404,11 @@ jobs:
           #  For every certificate, export it as base64 encoded string with `base64 -i certificate.p12`
           #  Set the certificates based on the variables below
           JAMULUS_BUILD_VERSION:    ${{ needs.create_release.outputs.build_version }}
-          JAMULUS_ANDROID_PACKAGE_NAME: app.jamulus.jamulus
-          JAMULUS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE }}
-          JAMULUS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          JAMULUS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          JAMULUS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          JAMULUS_ANDROID_PACKAGE_NAME: ${{ matrix.config.dependency_cache_key == 'qt5' && 'app.jamulus.jamulus' || '' }}
+          JAMULUS_ANDROID_KEYSTORE_BASE64: ${{ matrix.config.dependency_cache_key == 'qt5' && secrets.ANDROID_KEYSTORE || '' }}
+          JAMULUS_ANDROID_KEY_ALIAS: ${{ matrix.config.dependency_cache_key == 'qt5' && secrets.ANDROID_KEY_ALIAS || '' }}
+          JAMULUS_ANDROID_KEYSTORE_PASSWORD: ${{ matrix.config.dependency_cache_key == 'qt5' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          JAMULUS_ANDROID_KEY_PASSWORD: ${{ matrix.config.dependency_cache_key == 'qt5' && secrets.ANDROID_KEY_PASSWORD || '' }}
           MACOS_CERTIFICATE_DEV_ID_APPLICATION:        ${{ secrets.MACOS_CERT }} # Base64 encoded Developer ID Application certificate. See https://help.apple.com/xcode/mac/current/#/dev154b28f09
           MACOS_CERTIFICATE_DEV_ID_APPLICATION_PWD:    ${{ secrets.MACOS_CERT_PWD }} # Password protecting secrets.MACOS_CERTIFICATE_DEV_ID_APPLICATION
           MACOS_CERTIFICATE_DEV_ID_APPLICATION_ID:     ${{ secrets.MACOS_CERT_ID }} # Certificate ID of secrets.MACOS_CERTIFICATE_DEV_ID_APPLICATION. If unknown, import secrets.MACOS_CERT into keychain and get the hash via "security find-identity -v"

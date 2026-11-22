@@ -14,8 +14,10 @@
 # BUILD_MODES=release
 TARGET_ARCHS=arm64-v8a
 
-# Application ID for APKs. Uncomment and set to override the GitHub origin
-# default. Use a distinct ID for development release APKs.
+# Application ID for APKs. Required for build stages unless origin is a GitHub
+# remote (then app.<owner>.<repo> is used). Uncomment and set to override.
+# Use a distinct ID for development release APKs, and a persistent keystore
+# outside generated output directories:
 # JAMULUS_ANDROID_PACKAGE_NAME=app.example.jamulus
 # JAMULUS_ANDROID_DEV_KEYSTORE=${HOME}/Jamulus/dev-signing.jks
 

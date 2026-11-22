@@ -6,8 +6,6 @@
 #  Peter L Jones <peter.l.jones.dymlyd@gmail.com>
 #  The Jamulus Development Team
 #
-# Licensed under AGPL 3.0 or any later version. See COPYING for details.
-#
 ##############################################################################
 #
 # This program is free software: you can redistribute it and/or modify

@@ -82,7 +82,7 @@ validate_android_output_paths() {
             echo "Failed to resolve Android signing file path: $signing_path" >&2
             exit 1
         }
-        for output_path in "${output_paths[@]}" "${LEGACY_ANDROID_OUTPUTS[@]}"; do
+        for output_path in "${output_paths[@]}" "${LEGACY_ANDROID_OUTPUTS[@]}" "${PROJECT_DIR}/play-store" "${PROJECT_DIR}/android/play-store/build" "${PROJECT_DIR}/android/play-store/.gradle"; do
             if path_is_within "$canonical_path" "$output_path"; then
                 echo "Android signing file must not be inside a generated output path: $signing_path" >&2
                 exit 1

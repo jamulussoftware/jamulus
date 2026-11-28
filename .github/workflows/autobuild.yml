@@ -249,13 +249,13 @@ jobs:
 
           - config_name:            iOS (artifacts)
             target_os:              ios
-            building_on_os:         macos-15
+            building_on_os:         xcode-27
             base_command:           ./.github/autobuild/ios.sh
             # Build failed with CodeQL enabled when last tested 03/2022 (#2490).
             # There are no hints that iOS is supposed to be supported by CodeQL.
             # Therefore, disable it:
             run_codeql:             false
-            xcode_version:          26.2
+            xcode_version:          27.2
             dependency_cache_key:   ios
 
           - config_name:            Windows (artifact+codeQL)

@@ -5,4 +5,4 @@
 # Values are consumed by ios.sh and the dependency cache key.
 # shellcheck disable=SC2034
 AQTINSTALL_VERSION=3.3.0
-QT_VERSION=5.15.2
+QT_VERSION=6.11.1

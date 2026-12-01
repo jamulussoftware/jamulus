@@ -296,6 +296,7 @@ win32 {
         ANDROID_PACKAGE_SOURCE_DIR = $$PWD/android/qt6
         DISTFILES += android/qt6/AndroidManifest.xml
     } else {
+        ANDROID_MIN_SDK_VERSION = 27
         ANDROID_PACKAGE_SOURCE_DIR = $$PWD/android
         DISTFILES += android/AndroidManifest.xml
     }

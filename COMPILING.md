@@ -196,8 +196,8 @@ Android builds are available in the following independent profiles:
 
 | Stream | Qt | Package | Java | NDK | Build Tools | Compile / target SDK | Android range |
 | ------ | -- | ------- | ---- | --- | ----------- | ------------------- | ------------------------- |
-| `qt5` | 5.15.2 | Multi-ABI APK | 8 | r21d (21.0.6113669) | 30.0.2 | Android 11 / API 30 | API 21-31 |
-| `qt5-play-store` | 5.15.2 | Release AAB | 17 | r21d (21.0.6113669) | 36.0.0 | Android 16 / API 36 | API 21-31 |
+| `qt5` | 5.15.2 | Multi-ABI APK | 8 | r21d (21.0.6113669) | 30.0.2 | Android 11 / API 30 | API 27-31 |
+| `qt5-play-store` | 5.15.2 | Release AAB | 17 | r21d (21.0.6113669) | 36.0.0 | Android 16 / API 36 | API 27-31 |
 | `qt6` | 6.10.2 | One APK per ABI, ZIPped | 17 | r27d (27.3.13750724) | 36.0.0 | Android 16 / API 36 | API 28-36 |
 
 Local builds take the package ID from `JAMULUS_ANDROID_PACKAGE_NAME` (environment
@@ -207,7 +207,8 @@ and otherwise stops with an error. Different package IDs install as separate
 apps. Debug builds append `.debug` to the ID.
 
 The compile/target SDK is the SDK level used to build and target the app, not
-the full Android compatibility range supported by Qt:
+the full Android compatibility range supported by Qt. Jamulus requires Android
+8.1 / API 27 or later:
 - Qt 5 targets API 30 within its Android 5.0-12 / API 21-31 range.
 - The Qt 5 Play Store profile targets API 36; Qt 5's Android compatibility
   range remains Android 5.0-12 / API 21-31.
@@ -322,7 +323,6 @@ upload it. For Play builds and deployment setup, see
     explicit positive version code.
 - Qt 5 APKs can be installed directly with `adb`. Extract a Qt 6 ABI APK from
     its ZIP before installing it.
-
 ## Compile time arguments
 
 During compile time some CONFIG arguments can be given to enable or disable specific features. Just run `qmake "CONFIG+=<insert build time args>"`. The following table shows available compile time options:

@@ -48,14 +48,8 @@
 
 set -eu
 
-# Some of the following version pinnings are semi-automatically checked for
-# updates. Update .github/workflows/bump-dependencies.yml when renaming those:
-COMMANDLINETOOLS_VERSION=6858069
-ANDROID_NDK_VERSION=r21d
-ANDROID_PLATFORM=android-30
-ANDROID_BUILD_TOOLS=30.0.2
-AQTINSTALL_VERSION=3.3.0
-QT_VERSION=5.15.2
+# shellcheck source=.github/autobuild/android-dependencies_qt5.sh
+source "$(dirname "${BASH_SOURCE[0]}")/android-dependencies_qt5.sh"
 
 # Only variables which are really needed by sub-commands are exported.
 # Definitions have to stay in a specific order due to dependencies.

@@ -8,7 +8,7 @@ TARGET_ARCH="${TARGET_ARCH:-amd64}"
 cp -r linux/debian .
 
 # get the jamulus version from pro file
-VERSION=$(grep -oP 'VERSION = \K\w[^\s\\]*' Jamulus.pro)
+VERSION=$(grep -oP '^VERSION = \K\w[^\s\\]*' Jamulus.pro)
 
 export DEBFULLNAME="Jamulus Development Team" DEBEMAIL=team@jamulus.io
 

@@ -201,6 +201,7 @@ If you want to build the installer, please run the `deploy_mac.sh` script: `./ma
   for the Qt, Android SDK, NDK, build tools and aqtinstall versions. The autobuild
   uses this file both to install dependencies and to key the dependency cache;
   update the versions there rather than in `android.sh`.
+- Jamulus requires Android 8.1 (API 27) or later.
 - Install Qt, including the Android support from the Qt installer
 - Follow Qt's [Getting Started with Qt for Android](https://doc.qt.io/qt-5/android-getting-started.html) instructions
 - **Important**: Make sure Jamulus submodules are present, notably oboe:

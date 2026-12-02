@@ -199,6 +199,7 @@ jobs:
             target_os:              android
             building_on_os:         ubuntu-22.04
             base_command:           ./.github/autobuild/android.sh
+            dependency_cache_key:   qt5
             run_codeql:             true
             is_main_build_target:   true
             # Jamulus.pro needs to count git history length for android versioning:
@@ -343,7 +344,7 @@ jobs:
             /opt/Qt
             /opt/android/android-sdk
             /opt/android/android-ndk
-          key:                      ${{ matrix.config.target_os }}-${{ hashFiles('.github/workflows/autobuild.yml', '.github/autobuild/android.sh') }}-${{ matrix.config.base_command }}
+          key:                      ${{ matrix.config.target_os }}-${{ hashFiles('.github/autobuild/android-dependencies_qt5.sh') }}-${{ matrix.config.dependency_cache_key }}
 
       - name:                       Set up build dependencies for ${{ matrix.config.config_name }}
         run:                        ${{ matrix.config.base_command }} setup

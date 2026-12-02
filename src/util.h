@@ -416,7 +416,7 @@ protected:
 
         if ( pEvent->type() == QEvent::Show )
         {
-            setPalette ( QPalette() );
+            setPalette ( QGuiApplication::palette() );
         }
 
         return bHandled;

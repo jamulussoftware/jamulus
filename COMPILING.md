@@ -14,16 +14,22 @@
 
 First of all, you need to get the Jamulus source code. You can either download it manually or use git:
 
-- For .tar.gz [use this link](https://github.com/jamulussoftware/jamulus/archive/latest.tar.gz) to download the latest release
-- For .zip [use this link](https://github.com/jamulussoftware/jamulus/archive/latest.zip)
 - If you use `git`, [set it up](https://docs.github.com/en/get-started/quickstart/set-up-git) – preferably with SSH if you want to contribute.
 Then run `git clone git@github.com:jamulussoftware/jamulus` in Terminal to get the bleeding edge version directly from GitHub.
+- For .tar.gz [use this link](https://github.com/jamulussoftware/jamulus/archive/latest.tar.gz) to download the latest release
+- For .zip [use this link](https://github.com/jamulussoftware/jamulus/archive/latest.zip)
+
+Jamulus uses the Qt framework which needs to be installed for your platform. Please see the respective section on how to set up dependencies correctly.
 
 ## Linux
 
 ### Install dependencies
 
-On Debian 11+ you can install the dependencies by issuing the following command: `sudo apt-get -qq --no-install-recommends -y install devscripts build-essential debhelper fakeroot libjack-jackd2-dev qtbase5-dev qttools5-dev-tools qtmultimedia5-dev`
+On Debian 11+ you can install the dependencies by issuing the following command: 
+
+```shell
+sudo apt-get -qq --no-install-recommends -y install devscripts build-essential debhelper fakeroot libjack-jackd2-dev qtbase5-dev qttools5-dev-tools qtmultimedia5-dev
+```
 
 **Note:** The exact dependencies might be different for older distributions. See [this comment by softins](https://github.com/jamulussoftware/jamulus/pull/2267#issuecomment-1022127426)
 
@@ -110,9 +116,18 @@ If you want to work with Visual Studio, run `qmake -tp vc Jamulus.pro` to genera
 
 You will need Xcode and Qt.
 
-First, install [Xcode from the Mac AppStore](https://apps.apple.com/us/app/xcode/id497799835?mt=12). Then [install homebrew](https://brew.sh/).
+Install [Xcode from the Mac AppStore](https://apps.apple.com/us/app/xcode/id497799835?mt=12).
 
-**Note:** the official macOS builds use Qt6, plus Qt5 for the legacy Intel build; for the exact versions, check `.github/autobuild/mac-dependencies_qt5.sh` or `.github/autobuild/mac-dependencies_qt6.sh`. The steps below use Qt5 from Homebrew because it is easier to set up. To install Qt6, use the [official open-source installer](https://www.qt.io/download-qt-installer).
+**Note:** the official macOS builds use Qt6, plus Qt5 for the legacy Intel build.
+
+#### Qt 6 setup
+
+For Qt 6, use the [official open-source installer](https://www.qt.io/download-qt-installer). Install the qtmultimedia plugin in addition to macOS support. Check `.github/autobuild/mac-dependencies_qt6.sh` for the exact version of Qt 6 used in the CI.
+
+#### Qt 5 setup (legacy)
+
+The steps below use Qt5 from Homebrew because it is easier to set up. 
+Thus, you need to [install homebrew](https://brew.sh/).
 
 You can install Qt5 via homebrew:
 ```shell
@@ -120,42 +135,25 @@ brew install Qt@5
 brew link Qt@5 --force
 ```
 
-To use Qt 5, install the Qt 5 version listed in `.github/autobuild/mac-dependencies_qt5.sh` instead.
+Check `.github/autobuild/mac-dependencies_qt5.sh` for the exact version of Qt 5 used in the CI.
 
-For the manual build below, use the path to your Qt installation in the `qmake` command. The `mac/deploy_mac.sh` script invokes `qmake` and `macdeployqt` from `PATH`, so ensure the matching Qt `bin` directory is on `PATH` when running it. The autobuild setup installs Qt under `$HOME/qt/<QtVersion>/macos` for Qt 6 and `$HOME/qt/<QtVersion>/clang_64` for Qt 5, and adds that `bin` directory to `PATH`.
+### Building Jamulus
+
+For the manual build below, use the path to your Qt installation in the `qmake` command. The `mac/deploy_mac.sh` script invokes `qmake` and `macdeployqt` from `PATH`, so ensure the matching Qt `bin` directory is on `PATH` when running it. The autobuild setup installs Qt under `$HOME/qt/<QtVersion>/macos` for Qt 6 and `$HOME/qt/<QtVersion>/clang_64` for Qt 5, and adds that `bin` directory to `PATH`, but your paths might differ.
 
 ### Generate Xcode Project file
 
-`/path/to/qt/<QtVersion>/macos/bin/qmake QMAKE_APPLE_DEVICE_ARCHS=arm64 QT_ARCH=arm64 -spec macx-xcode Jamulus.pro`
-
-**Note:** if you still build on x86_64, not Apple Silicon, you must replace `arm64` with `x86_64`.
-
-### Print build targets and configuration in console
-
-`xcodebuild -list -project Jamulus.xcodeproj`
-
-will prompt
-
 ```shell
-Targets:
-    Jamulus
-    Qt Preprocess
-
-Build Configurations:
-    Debug
-    Release
+/path/to/qt/<QtVersion>/macos/bin/qmake QMAKE_APPLE_DEVICE_ARCHS=arm64 QT_ARCH=arm64 -spec macx-xcode Jamulus.pro
 ```
 
-If no build configuration is specified and `-scheme` is not passed then "Release" is used.
-
-```shell
-Schemes:
-    Jamulus
-```
+**Note:** The `QT_ARCH` and `QMAKE_APPLE_DEVICE_ARCHS` arguments must be set as shown to produce builds for the correct architecture. Otherwise, you may have a mismatch of architectures in opus libraries. If you still build on x86_64, not Apple Silicon, you must replace `arm64` with `x86_64`.
 
 ### Build the project
 
-`xcodebuild build`
+```shell
+xcodebuild build
+```
 
 Will build the file and make it available in `./Release/Jamulus.app`
 
@@ -167,12 +165,17 @@ If you want to build the installer, please run the `deploy_mac.sh` script: `./ma
 
 ## iOS
 
-1. Install [Xcode from the Mac AppStore](https://apps.apple.com/us/app/xcode/id497799835?mt=12)
-2. [Download and install Qt5 with the Qt Installer](https://www.qt.io/download) (not homebrew, Qt6 is found to be buggy). Explicitly select iOS when choosing the Qt version. For the version matching the GitHub build, check `.github/autobuild/ios-dependencies.sh`.
-3. Go to the folder of the Jamulus source code via terminal and run `/path/to/qt/<QtVersion>/ios/bin/qmake -spec macx-xcode Jamulus.pro` to generate an .xcodeproject file
+### Install dependencies
+
+- Install [Xcode from the Mac AppStore](https://apps.apple.com/us/app/xcode/id497799835?mt=12)
+- [Download and install Qt with the Qt Installer](https://www.qt.io/download) (not homebrew). Explicitly select iOS when choosing the Qt version. Select the qtmultimedia plugin to enable audio alerts. For the version matching the GitHub build, check `.github/autobuild/ios-dependencies.sh`.
+
+### Generate the Xcode project file
+
+- Go to the folder of the Jamulus source code via terminal and run `/path/to/qt/<QtVersion>/ios/bin/qmake -spec macx-xcode Jamulus.pro` to generate an .xcodeproject file
    The `ios/deploy_ios.sh` script invokes `qmake` from `PATH`; add the `bin` directory from the same Qt iOS installation to `PATH` before running it. The autobuild setup installs Qt under `$HOME/qt/<QtVersion>/ios` and adds that `bin` directory to `PATH`.
-4. Open the generated .xcodeproject in Xcode
-5. Go to the Signing & Capabilities tab and fix signing errors by setting a team. Xcode will tell you what you need to change.
+- Open the generated .xcodeproject in Xcode
+- Go to the Signing & Capabilities tab and fix signing errors by setting a team. Xcode will tell you what you need to change.
 
 **Note:**
 
@@ -182,11 +185,13 @@ If you want to build the installer, please run the `deploy_mac.sh` script: `./ma
 - Now click on the "Signing & Capabilities" tab. In the section "Signing", the "Automatically manage signing" option should be selected.
 - You should now see Team: (Your Name) (Personal Team), Bundle identifier: (the same you modified on General Tab), Provisioning Profile: Xcode Management Profile, Signing Certificate: Apple Development (your e-mail used for signing in to Apple) below
 
-6. Connect your device via USB (or WiFi if you set it up for that)
-7. Select your device next to the play button
-8. Compile and run Jamulus by clicking on the play button
-9. Before being able to start Jamulus on your device, you'll have trust your developer profile in the device's Settings under General>Profiles & Device Management. For more information [see the guide by osxdaily](https://osxdaily.com/2021/05/07/how-to-trust-an-app-on-iphone-ipad-to-fix-untrusted-developer-message/)
-10. After a week you might need to restart from step 6 to continue to run Jamulus on iOS, unless you are paying for the Apple developer programme.
+#### Deploy Jamulus to a device
+
+- Connect your device via USB (or WiFi if you set it up for that)
+- Select your device next to the play button
+- Compile and run Jamulus by clicking on the play button
+- Before being able to start Jamulus on your device, you'll have trust your developer profile in the device's Settings under General>Profiles & Device Management. For more information [see the guide by osxdaily](https://osxdaily.com/2021/05/07/how-to-trust-an-app-on-iphone-ipad-to-fix-untrusted-developer-message/)
+- After a week you might need to resign/recompile to continue to run Jamulus on iOS, unless you are paying for the Apple developer programme.
 
 ---
 

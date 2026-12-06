@@ -10,7 +10,7 @@ cp -r linux/debian .
 # get the jamulus version from pro file
 VERSION=$(grep -oP 'VERSION = \K\w[^\s\\]*' Jamulus.pro)
 
-export DEBFULLNAME="Jamulus Development Team" DEBEMAIL=team@jamulus.io
+export DEBFULLNAME="Jamulus Development Team" DEBEMAIL=team@jamulus.app
 
 # Generate Changelog
 echo -n generating changelog

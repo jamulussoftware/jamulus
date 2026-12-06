@@ -1,14 +1,14 @@
 Source: jamulus
 Section: sound
 Priority: optional
-Maintainer: "The Jamulus Development Team" <team@jamulus.io>
+Maintainer: "The Jamulus Development Team" <team@jamulus.app>
 Build-Depends:
  debhelper (>= 9),
  libjack-jackd2-dev,
  qtbase5-dev,
  qttools5-dev-tools,
 Standards-Version: 3.9.7
-Homepage: https://jamulus.io
+Homepage: https://jamulus.app
 Vcs-Git: git://github.com/jamulussoftware/jamulus.git
 Vcs-Browser: https://github.com/jamulussoftware/jamulus
 

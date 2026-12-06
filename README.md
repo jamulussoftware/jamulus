@@ -1,10 +1,10 @@
-[![Homepage picture](https://github.com/jamulussoftware/jamuluswebsite/blob/release/assets/img/jamulusbannersmall.png)](https://jamulus.io)
+[![Homepage picture](https://github.com/jamulussoftware/jamuluswebsite/blob/release/assets/img/jamulusbannersmall.png)](https://jamulus.app)
 
 [![Auto-Build](https://github.com/jamulussoftware/jamulus/actions/workflows/autobuild.yml/badge.svg)](https://github.com/jamulussoftware/jamulus/actions/workflows/autobuild.yml)
 
 # Jamulus - Internet Jam Session Software
 
-<a href="https://jamulus.io/"><img align="left" width="102" height="102" src="https://jamulus.io/assets/img/jamulus-icon-2020.svg"/></a>
+<a href="https://jamulus.app/"><img align="left" width="102" height="102" src="https://jamulus.app/assets/img/jamulus-icon-2020.svg"/></a>
 
 Jamulus enables musicians to perform in real-time together over the internet.
 A Jamulus server collects the incoming audio data from each Jamulus client, mixes that data and then sends that mix back to each client. Jamulus can support large numbers of clients with minimal latency and modest bandwidth requirements.
@@ -17,11 +17,11 @@ It is based on the [Qt framework](https://www.qt.io) and uses the [OPUS](https:/
 
 ## Installation
 
-[Please see the Getting Started page](https://jamulus.io/wiki/Getting-Started) containing instructions for installing and using Jamulus for your platform.
+[Please see the Getting Started page](https://jamulus.app/wiki/Getting-Started) containing instructions for installing and using Jamulus for your platform.
 
 ## Help
 
-Official documentation for Jamulus is on the [Jamulus homepage](https://jamulus.io)
+Official documentation for Jamulus is on the [Jamulus homepage](https://jamulus.app)
 
 See also the [discussion forums](https://github.com/jamulussoftware/jamulus/discussions). If you have issues, feel free to ask for help there.
 

@@ -167,7 +167,8 @@ win32 {
                 libs/ASIOSDK2/common/asio.cpp \
                 libs/ASIOSDK2/host/asiodrivers.cpp \
                 libs/ASIOSDK2/host/pc/asiolist.cpp
-            INCLUDEPATH += libs/ASIOSDK2/common \
+            INCLUDEPATH += libs/ASIOSDK2 \
+                libs/ASIOSDK2/common \
                 libs/ASIOSDK2/host \
                 libs/ASIOSDK2/host/pc
         }

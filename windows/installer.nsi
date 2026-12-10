@@ -67,7 +67,7 @@
 !define APP_EXE           "${APP_NAME}.exe"
 !define UNINSTALL_EXE     "Uninstall.exe"
 !define APP_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
-!define APP_URL           "https://jamulus.io"
+!define APP_URL           "https://jamulus.app"
 
 !define SF_USELECTED  0
 

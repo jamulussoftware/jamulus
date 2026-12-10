@@ -132,7 +132,7 @@ If your code requires new dependencies, ensure that they are available on all su
 Jamulus is used by people from all over the world with different backgrounds and levels of knowledge.
 Features should be usable in the sense that they behave as expected by someone without a technical background.
 
-To maintain consistency in language, follow the [style and tone guide](https://jamulus.io/contribute/Style-and-Tone). In terms of the UI, prefer standard approaches to exotic ones.
+To maintain consistency in language, follow the [style and tone guide](https://jamulus.app/contribute/Style-and-Tone). In terms of the UI, prefer standard approaches to exotic ones.
 
 ### Submitting code and getting started
 

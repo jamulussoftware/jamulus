@@ -458,8 +458,15 @@ void CHighPrecisionTimer::run()
 /******************************************************************************\
 * GUI Utilities                                                                *
 \******************************************************************************/
-// About dialog ----------------------------------------------------------------
 #ifndef HEADLESS
+// Dialog base class -----------------------------------------------------------
+CBaseDlg::CBaseDlg ( QWidget* parent, Qt::WindowFlags flags ) : QDialog ( parent, flags )
+{
+    // give the dialog the application palette inherited from the environment
+    setPalette ( QApplication::palette ( this ) );
+}
+
+// About dialog ----------------------------------------------------------------
 CAboutDlg::CAboutDlg ( QWidget* parent ) : CBaseDlg ( parent )
 {
     setupUi ( this );

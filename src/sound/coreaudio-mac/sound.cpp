@@ -1044,8 +1044,8 @@ OSStatus CSound::callbackIO ( AudioDeviceID inDevice,
             for ( int i = 0; i < iCoreAudioBufferSizeMono; i++ )
             {
                 // copy left and right channels separately
-                pSound->vecsTmpAudioSndCrdStereo[2 * i]     = (short) ( pLeftData[iNumChanPerFrameLeft * i + iSelInInterlChLeft] * _MAXSHORT );
-                pSound->vecsTmpAudioSndCrdStereo[2 * i + 1] = (short) ( pRightData[iNumChanPerFrameRight * i + iSelInInterlChRight] * _MAXSHORT );
+                pSound->vecsTmpAudioSndCrdStereo[2 * i]     = Float2Short ( pLeftData[iNumChanPerFrameLeft * i + iSelInInterlChLeft] * _MAXSHORT );
+                pSound->vecsTmpAudioSndCrdStereo[2 * i + 1] = Float2Short ( pRightData[iNumChanPerFrameRight * i + iSelInInterlChRight] * _MAXSHORT );
             }
 
             // add an additional optional channel

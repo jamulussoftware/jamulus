@@ -133,8 +133,8 @@ void CSound::processBufferList ( AudioBufferList* inInputData, CSound* pSound ) 
     for ( int i = 0; i < pSound->iCoreAudioBufferSizeMono; i++ )
     {
         // copy left and right channels separately
-        pSound->vecsTmpAudioSndCrdStereo[2 * i]     = (short) ( pData[2 * i] * _MAXSHORT );     // left
-        pSound->vecsTmpAudioSndCrdStereo[2 * i + 1] = (short) ( pData[2 * i + 1] * _MAXSHORT ); // right
+        pSound->vecsTmpAudioSndCrdStereo[2 * i]     = Float2Short ( pData[2 * i] * _MAXSHORT );     // left
+        pSound->vecsTmpAudioSndCrdStereo[2 * i + 1] = Float2Short ( pData[2 * i + 1] * _MAXSHORT ); // right
     }
     pSound->ProcessCallback ( pSound->vecsTmpAudioSndCrdStereo );
 }

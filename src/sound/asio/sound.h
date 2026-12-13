@@ -121,9 +121,9 @@ protected:
     int iASIOBufferSizeMono;
     int iASIOBufferSizeStereo;
 
-    long         lNumInChan;
+    ASIOInt32    lNumInChan;
     long         lNumInChanPlusAddChan; // includes additional "added" channels
-    long         lNumOutChan;
+    ASIOInt32    lNumOutChan;
     float        fInOutLatencyMs;
     CVector<int> vSelectedInputChannels;
     CVector<int> vSelectedOutputChannels;
@@ -140,10 +140,10 @@ protected:
     // audio hardware buffer info
     struct sHWBufferInfo
     {
-        long lMinSize;
-        long lMaxSize;
-        long lPreferredSize;
-        long lGranularity;
+        ASIOInt32 lMinSize;
+        ASIOInt32 lMaxSize;
+        ASIOInt32 lPreferredSize;
+        ASIOInt32 lGranularity;
     } HWBufferInfo;
 
     // ASIO stuff
@@ -156,10 +156,10 @@ protected:
     ASIOCallbacks   asioCallbacks;
 
     // callbacks
-    static void      bufferSwitch ( long index, ASIOBool processNow );
-    static ASIOTime* bufferSwitchTimeInfo ( ASIOTime* timeInfo, long index, ASIOBool processNow );
+    static void      bufferSwitch ( ASIOInt32 index, ASIOBool processNow );
+    static ASIOTime* bufferSwitchTimeInfo ( ASIOTime* timeInfo, ASIOInt32 index, ASIOBool processNow );
     static void      sampleRateChanged ( ASIOSampleRate ) {}
-    static long      asioMessages ( long selector, long value, void* message, double* opt );
+    static ASIOInt32 asioMessages ( ASIOInt32 selector, ASIOInt32 value, void* message, double* opt );
 
     char* cDriverNames[MAX_NUMBER_SOUND_CARDS];
 

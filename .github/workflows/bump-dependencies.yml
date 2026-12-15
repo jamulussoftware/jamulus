@@ -6,17 +6,15 @@ on:
   schedule:
     - cron: '13 8 * * 6'  # once a week on Saturdays at 08:13
 
-  # For branch deletion:
-  # We have to use pull_request_target because pull_request does not trigger on closed PRs with merge conflicts:
-  # https://github.com/orgs/community/discussions/26304
-  # WARNING: pull_request_target is dangerous as the run can be influenced by the PR origin.
-  pull_request_target:
-    types:
-      - closed
-
-  # For rebasing:
+  # For rebasing and for deleting branches of closed PRs.
+  # Not pull_request_target: fork PRs fail at startup with it.
   push:
     branches: [main]
+
+# Share one group so a run's sweep cannot delete a branch another run is still creating.
+concurrency:
+  group: bump-dependencies
+  cancel-in-progress: false
 
 permissions:
   pull-requests: write
@@ -28,10 +26,8 @@ permissions:
 jobs:
   create-prs:
     name: Update ${{ matrix.components.name }} if necessary
-    if: >-
-      github.repository_owner == 'jamulussoftware' &&
-      github.event_name != 'pull_request_target'
-    runs-on: ubuntu-latest
+    if: github.repository_owner == 'jamulussoftware'
+    runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:
@@ -163,27 +159,24 @@ jobs:
           fi
 
   delete-old-pr-branches:
-    if: >-
-      github.repository_owner == 'jamulussoftware' &&
-      github.event_name == 'pull_request_target' &&
-      startsWith(github.event.pull_request.head.label, 'jamulussoftware:ci/bump-dependencies/')
-    runs-on: ubuntu-latest
+    # Wait for create-prs so a branch it is still creating is not swept before its PR exists.
+    needs: create-prs
+    if: always() && github.repository_owner == 'jamulussoftware'
+    runs-on: ubuntu-24.04-arm
     steps:
-      # This job runs via pull_request_target. Please check for any security
-      # consequences when extending these steps:
-      # https://securitylab.github.com/research/github-actions-preventing-pwn-requests/
       - uses: actions/checkout@v7
-        # this checks out the upstream `main` and not the PR branch; this is fine for us
-        # as we just need a proper config for git/gh to work with.
       - env:
-          pr_branch: ${{ github.event.pull_request.head.ref }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
           set -eu
-          [[ "${pr_branch}" == ci/bump-dependencies/* ]] || exit 1
-          open_pr_count="$(gh pr list --head "${pr_branch}" --json number --jq '.[].number' | wc -l)"
-          if [[ "$open_pr_count" != 0 ]]; then
-            echo "Open PRs for ${pr_branch} found, keeping branch"
-            exit 0
-          fi
-          git push origin ":${pr_branch}"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/ci/bump-dependencies/" --jq '.[].ref | sub("refs/heads/"; "")' |
+          while read -r pr_branch; do
+            open_pr_count="$(gh pr list --head "${pr_branch}" --json number --jq 'length')"
+            if [[ "$open_pr_count" != 0 ]]; then
+              echo "Open PRs for ${pr_branch} found, keeping branch"
+            else
+              echo "No open PRs for ${pr_branch}, deleting branch"
+              git push origin ":${pr_branch}"
+            fi
+          done

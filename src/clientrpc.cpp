@@ -177,7 +177,7 @@ CClientRpc::CClientRpc ( CClient* pClient, CClientSettings* pSettings, CRpcServe
 
     /// @rpc_method jamulusclient/pollServerList
     /// @brief Request list of servers in a directory.
-    /// @param {string} params.directory - Socket address of directory to query. Example: anygenre1.jamulus.io:22124
+    /// @param {string} params.directory - Socket address of directory to query. Example: anygenre1.jamulus.app:22124
     /// @result {string} result - "ok" or "error" if bad arguments.
     pRpcServer->HandleMethod ( "jamulusclient/pollServerList", [=] ( const QJsonObject& params, QJsonObject& response ) {
         auto jsonDirectoryIp = params["directory"];

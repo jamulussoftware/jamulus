@@ -128,16 +128,16 @@ LED bar:      lbr
 #define UPDATECHECK2_ADDRESS "updatecheck2.jamulus.app"
 
 // getting started and software manual URL
-#define CLIENT_GETTING_STARTED_URL "https://jamulus.io/wiki/Getting-Started"
-#define SERVER_GETTING_STARTED_URL "https://jamulus.io/wiki/Running-a-Server"
-#define SOFTWARE_MANUAL_URL        "https://jamulus.io/wiki/Software-Manual"
-#define PRIVACY_POLICY_URL         "https://jamulus.io/wiki/Privacy-Statement"
+#define CLIENT_GETTING_STARTED_URL "https://jamulus.app/wiki/Getting-Started"
+#define SERVER_GETTING_STARTED_URL "https://jamulus.app/wiki/Running-a-Server"
+#define SOFTWARE_MANUAL_URL        "https://jamulus.app/wiki/Software-Manual"
+#define PRIVACY_POLICY_URL         "https://jamulus.app/wiki/Privacy-Statement"
 
 // app update message
 #define APP_UPGRADE_AVAILABLE_MSG_TEXT \
     QCoreApplication::translate ( \
         "global", \
-        "A %1 upgrade is available: <a style='color:red;' href='https://jamulus.io/upgrade?progversion=%2'>go to details and downloads</a>" )
+        "A %1 upgrade is available: <a style='color:red;' href='https://jamulus.app/upgrade?progversion=%2'>go to details and downloads</a>" )
 
 // determining server internal address uses well-known host and port
 // We just need a valid, public Internet IP here. We will not send any

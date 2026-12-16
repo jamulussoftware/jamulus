@@ -17,7 +17,7 @@ IOSchedulingPriority=0
 MemorySwapMax=0
 
 #### Change this to publish this server, set genre, location and other parameters.
-#### See https://jamulus.io/wiki/Running-a-Server#server-mode-related-options ####
+#### See https://jamulus.app/wiki/Running-a-Server#server-mode-related-options ####
 ExecStart=/usr/bin/jamulus-headless -s -n
 
 Restart=on-failure

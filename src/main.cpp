@@ -1210,7 +1210,7 @@ QString UsageArguments ( char** argv )
            "Example: %1 -s --inifile myinifile.ini\n"
            "\n"
            "For more information and localized help see:\n"
-           "https://jamulus.io/wiki/Command-Line-Options\n"
+           "https://jamulus.app/wiki/Command-Line-Options\n"
     ).arg( argv[0] );
     // clang-format on
 }

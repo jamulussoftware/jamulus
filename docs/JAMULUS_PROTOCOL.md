@@ -134,7 +134,7 @@ Connectionless messages (never acknowledged):
 | 1004 | `CLM_REGISTER_SERVER` | Register with a Directory |
 | 1005 | `CLM_UNREGISTER_SERVER` | Unregister from a Directory |
 | 1006 | `CLM_SERVER_LIST` | Full Server list |
-| 1007 | `CLM_REQ_SERVER_LIST` | Request Server list |
+| 1007 | `CLM_REQ_SERVER_LIST` | Request Server list, or (with a Server address) a hole punch for that one Server |
 | 1008 | `CLM_SEND_EMPTY_MESSAGE` | Ask recipient to send `CLM_EMPTY_MESSAGE` to the carried address |
 | 1009 | `CLM_EMPTY_MESSAGE` | Empty message (NAT hole punching) |
 | 1010 | `CLM_DISCONNECTION` | Disconnect from Server |
@@ -283,6 +283,7 @@ A Directory is a Jamulus Server acting as a registry. Both ends of that relation
 - Registration is refreshed every 15 minutes; the Directory drops a Server it has not heard from for 33 minutes. `CLM_UNREGISTER_SERVER (1005)` removes the entry immediately at Server shutdown or when changing Directory through the Server UI.
 - A Client requests the server list with `CLM_REQ_SERVER_LIST (1007)`. The Directory answers with both `CLM_RED_SERVER_LIST (1018)` (a shorter form that reduces UDP fragmentation) and `CLM_SERVER_LIST (1006)` (the full information). The Client then pings each listed Server with `CLM_PING_MS_WITHNUMCLIENTS (1002)` to display latency and occupancy.
 - NAT hole punching: when it answers a server list request, the Directory also sends a `CLM_SEND_EMPTY_MESSAGE (1008)` carrying the Client's public address to each registered Server whose registered address is not a private-network one — `RetrieveAll()` skips the rest, treating them as local to the Directory and so not in need of a hole punch; each Server that is told responds by sending `CLM_EMPTY_MESSAGE (1009)` to that address, in order to open its own NAT/firewall for the Client's subsequent packets. It doesn't matter whether the Client receives this message, as it will ignore it. The Directory and its registered Servers also ping each other about once a minute to keep their NAT mappings alive.
+- Hole punching for one Server: a Client connecting with `--connect directory,server` sends `CLM_REQ_SERVER_LIST (1007)` to the Directory with a 6-byte body, the Server's IPv4 address and port (the layout of `CLM_SEND_EMPTY_MESSAGE`). If that Server is registered with the Directory, the Directory sends `CLM_SEND_EMPTY_MESSAGE (1008)` to that Server only; it sends no server list and contacts no other Server. Any body size other than 0 or 6 is ignored. A Directory that predates this ignores the body and answers as to an ordinary list request.
 
 ---
 

@@ -681,14 +681,7 @@ void CServerListManager::RetrieveAll ( const CHostAddress& InetAddr )
         // if the client IP address is a private one, it's on the same LAN as the directory
         bool clientIsInternal = NetworkUtil::IsPrivateNetworkIP ( InetAddr.InetAddr );
 
-        CHostAddress clientPublicAddr = InetAddr;
-        if ( clientIsInternal && CHostAddress().InetAddr != ServerList[0].LHostAddr.InetAddr &&
-             !NetworkUtil::IsPrivateNetworkIP ( ServerList[0].LHostAddr.InetAddr ) )
-        {
-            // client and directory on same LAN, directory has public IP set, that should be suitable for the
-            // client, too (i.e. same router with same public IP will be used for both), so use it for client public IP
-            clientPublicAddr.InetAddr = ServerList[0].LHostAddr.InetAddr;
-        }
+        const CHostAddress clientPublicAddr = ClientPublicAddr ( InetAddr );
 
         const ushort iCurServerListSize = static_cast<ushort> ( ServerList.size() );
 
@@ -734,6 +727,48 @@ void CServerListManager::RetrieveAll ( const CHostAddress& InetAddr )
         pConnLessProtocol->CreateCLRedServerListMes ( InetAddr, vecServerInfo );
         pConnLessProtocol->CreateCLServerListMes ( InetAddr, vecServerInfo );
     }
+}
+
+/*
+ Hole-punch one registered server for a client (CLM_REQ_SERVER_LIST with a server address).
+ Unlike RetrieveAll(), no server list is sent and only the named server is told the client's address.
+ A server that is not registered here, or is local to the directory, is not contacted.
+ */
+void CServerListManager::HolePunch ( const CHostAddress& InetAddr, const CHostAddress& TargetInetAddr )
+{
+    QMutexLocker locker ( &Mutex );
+
+    if ( !bIsDirectory )
+    {
+        return;
+    }
+
+    const int iIdx = IndexOf ( TargetInetAddr );
+
+    if ( iIdx == INVALID_INDEX || NetworkUtil::IsPrivateNetworkIP ( ServerList[iIdx].HostAddr.InetAddr ) )
+    {
+        return;
+    }
+
+    pConnLessProtocol->CreateCLSendEmptyMesMes ( ServerList[iIdx].HostAddr, ClientPublicAddr ( InetAddr ) );
+}
+
+CHostAddress CServerListManager::ClientPublicAddr ( const CHostAddress& InetAddr )
+{
+    // Called with lock set.
+
+    CHostAddress clientPublicAddr = InetAddr;
+
+    // if the client IP address is a private one, it's on the same LAN as the directory
+    if ( NetworkUtil::IsPrivateNetworkIP ( InetAddr.InetAddr ) && CHostAddress().InetAddr != ServerList[0].LHostAddr.InetAddr &&
+         !NetworkUtil::IsPrivateNetworkIP ( ServerList[0].LHostAddr.InetAddr ) )
+    {
+        // client and directory on same LAN, directory has public IP set, that should be suitable for the
+        // client, too (i.e. same router with same public IP will be used for both), so use it for client public IP
+        clientPublicAddr.InetAddr = ServerList[0].LHostAddr.InetAddr;
+    }
+
+    return clientPublicAddr;
 }
 
 int CServerListManager::IndexOf ( const CHostAddress& haSearchTerm )

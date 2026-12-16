@@ -379,6 +379,8 @@ public slots:
 
     void OnCLReqServerList ( CHostAddress InetAddr ) { ServerListManager.RetrieveAll ( InetAddr ); }
 
+    void OnCLReqHolePunch ( CHostAddress InetAddr, CHostAddress TargetInetAddr ) { ServerListManager.HolePunch ( InetAddr, TargetInetAddr ); }
+
     void OnCLReqVersionAndOS ( CHostAddress InetAddr ) { ConnLessProtocol.CreateCLVersionAndOSMes ( InetAddr ); }
 
     void OnCLReqConnClientsList ( CHostAddress InetAddr ) { ConnLessProtocol.CreateCLConnClientsListMes ( InetAddr, CreateChannelList() ); }

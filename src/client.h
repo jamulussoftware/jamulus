@@ -479,7 +479,8 @@ protected:
     int    iCurPingTime;
 
     // sequence number for asynchronous DNS resolver
-    int iResolverSeq;
+    int     iResolverSeq;
+    QString strHolePunchDirectory;
 
 protected slots:
     void OnHandledSignal ( int sigNum );
@@ -511,6 +512,8 @@ protected slots:
     void OnCLChannelLevelListReceived ( CHostAddress InetAddr, CVector<uint16_t> vecLevelList );
     void OnConClientListMesReceived ( CVector<CChannelInfo> vecChanInfo );
     void OnHostResolved ( const QHostInfo& info, quint16 port );
+    void RequestHolePunch ( const CHostAddress& ServerAddr );
+    void SendHolePunchRequest ( const CHostAddress& DirectoryAddr, const CHostAddress& ServerAddr, const int iSeq, const int iTriesLeft );
 
 signals:
     void ConClientListMesReceived ( CVector<CChannelInfo> vecChanInfo );

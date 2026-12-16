@@ -379,6 +379,13 @@ CONNECTION LESS MESSAGES
 
     note: does not have any data -> n = 0
 
+    or, to ask a directory to hole-punch one registered server instead (no
+    server list is sent back and no other server is contacted):
+
+    +--------------------+--------------+
+    | 4 bytes IP address | 2 bytes port |
+    +--------------------+--------------+
+
 
 - PROTMESSID_CLM_SEND_EMPTY_MESSAGE: Send "empty message" message
 
@@ -926,7 +933,7 @@ void CProtocol::ParseConnectionLessMessageBody ( const CVector<uint8_t>& vecbyMe
         break;
 
     case PROTMESSID_CLM_REQ_SERVER_LIST:
-        EvaluateCLReqServerListMes ( InetAddr );
+        EvaluateCLReqServerListMes ( InetAddr, vecbyMesBodyData );
         break;
 
     case PROTMESSID_CLM_SEND_EMPTY_MESSAGE:
@@ -2313,10 +2320,49 @@ void CProtocol::CreateCLReqServerListMes ( const CHostAddress& InetAddr )
     CreateAndImmSendConLessMessage ( PROTMESSID_CLM_REQ_SERVER_LIST, CVector<uint8_t> ( 0 ), InetAddr );
 }
 
-bool CProtocol::EvaluateCLReqServerListMes ( const CHostAddress& InetAddr )
+void CProtocol::CreateCLReqHolePunchMes ( const CHostAddress& InetAddr, const CHostAddress& TargetInetAddr )
 {
+    int iPos = 0; // init position pointer
+
+    // build data vector (6 bytes long)
+    CVector<uint8_t> vecData ( 6 );
+
+    // IP address of the server to be hole-punched (4 bytes)
+    PutValOnStream ( vecData, iPos, static_cast<uint32_t> ( TargetInetAddr.InetAddr.toIPv4Address() ), 4 );
+
+    // port number (2 bytes)
+    PutValOnStream ( vecData, iPos, static_cast<uint32_t> ( TargetInetAddr.iPort ), 2 );
+
+    CreateAndImmSendConLessMessage ( PROTMESSID_CLM_REQ_SERVER_LIST, vecData, InetAddr );
+}
+
+bool CProtocol::EvaluateCLReqServerListMes ( const CHostAddress& InetAddr, const CVector<uint8_t>& vecData )
+{
+    if ( vecData.Size() == 0 )
+    {
+        // invoke message action
+        emit CLReqServerList ( InetAddr );
+
+        return false; // no error
+    }
+
+    // any other size than an IPv4 address and port is ignored, so that the
+    // requester's address is passed on to no server
+    if ( vecData.Size() != 6 )
+    {
+        return true; // return error code
+    }
+
+    int iPos = 0; // init position pointer
+
+    // IP address (4 bytes)
+    const quint32 iIpAddr = static_cast<quint32> ( GetValFromStream ( vecData, iPos, 4 ) );
+
+    // port number (2 bytes)
+    const quint16 iPort = static_cast<quint16> ( GetValFromStream ( vecData, iPos, 2 ) );
+
     // invoke message action
-    emit CLReqServerList ( InetAddr );
+    emit CLReqHolePunch ( InetAddr, CHostAddress ( QHostAddress ( iIpAddr ), iPort ) );
 
     return false; // no error
 }

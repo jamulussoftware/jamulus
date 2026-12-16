@@ -488,8 +488,8 @@ int CSound::Init ( const int iNewPrefMonoBufferSize )
         ASIOCreateBuffers ( bufferInfos, lNumInChan + lNumOutChan, iASIOBufferSizeMono, &asioCallbacks );
 
         // query the latency of the driver
-        long lInputLatency  = 0;
-        long lOutputLatency = 0;
+        ASIOInt32 lInputLatency  = 0;
+        ASIOInt32 lOutputLatency = 0;
 
         if ( ASIOGetLatencies ( &lInputLatency, &lOutputLatency ) != ASE_NotPresent )
         {
@@ -625,7 +625,7 @@ void CSound::ResetChannelMapping()
 }
 
 // ASIO callbacks -------------------------------------------------------------
-ASIOTime* CSound::bufferSwitchTimeInfo ( ASIOTime*, long index, ASIOBool processNow )
+ASIOTime* CSound::bufferSwitchTimeInfo ( ASIOTime*, ASIOInt32 index, ASIOBool processNow )
 {
     bufferSwitch ( index, processNow );
     return 0L;
@@ -689,7 +689,7 @@ QStringList CSound::GetMIDIDevNames()
     return deviceNamesList;
 }
 
-void CSound::bufferSwitch ( long index, ASIOBool )
+void CSound::bufferSwitch ( ASIOInt32 index, ASIOBool )
 {
     int iCurSample;
 
@@ -1216,9 +1216,9 @@ void CSound::bufferSwitch ( long index, ASIOBool )
     pSound->ASIOMutex.unlock();
 }
 
-long CSound::asioMessages ( long selector, long, void*, double* )
+ASIOInt32 CSound::asioMessages ( ASIOInt32 selector, ASIOInt32, void*, double* )
 {
-    long ret = 0;
+    ASIOInt32 ret = 0;
 
     switch ( selector )
     {

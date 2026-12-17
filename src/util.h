@@ -401,27 +401,9 @@ class CBaseDlg : public QDialog
     Q_OBJECT
 
 public:
-    CBaseDlg ( QWidget* parent = nullptr, Qt::WindowFlags flags = Qt::WindowFlags() ) : QDialog ( parent, flags ) {}
+    CBaseDlg ( QWidget* parent = nullptr, Qt::WindowFlags flags = Qt::WindowFlags() );
 
 protected:
-    bool event ( QEvent* pEvent ) override
-    {
-        // a window keeps the palette it resolved when it was created.
-        // the system colour scheme is only known after the first window is shown
-        // (especially visible on iOS), so the dialogs which are created in the client
-        // dialog's constructor, would be painted with black text on the dark background
-        // until something repaints them (#3999).
-
-        const bool bHandled = QDialog::event ( pEvent );
-
-        if ( pEvent->type() == QEvent::Show )
-        {
-            setPalette ( QPalette() );
-        }
-
-        return bHandled;
-    }
-
 public slots:
     void keyPressEvent ( QKeyEvent* pEvent )
     {

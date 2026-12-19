@@ -1007,15 +1007,12 @@ void CServer::DecodeReceiveData ( const int iChanCnt, const int iNumClients )
                                                    iClientFrameSizeSamples );
                 }
             }
-            else if ( pCurCodedData != nullptr )
-            {
-                // copy received raw data stream
-                memcpy ( &vecvecsData[iChanCnt][iOffset], pCurCodedData, iCeltNumCodedBytes );
-            }
             else
             {
-                // lost packet - fill with silence
-                memset ( &vecvecsData[iChanCnt][iOffset], 0, iCeltNumCodedBytes );
+                vecChannels[iCurChanID].ProcessRawAudio ( &vecvecsData[iChanCnt][iOffset],
+                                                          iClientFrameSizeSamples,
+                                                          vecNumAudioChannels[iChanCnt],
+                                                          pCurCodedData );
             }
         }
 

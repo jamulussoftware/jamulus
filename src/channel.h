@@ -97,6 +97,10 @@ public:
 
     EGetDataStat GetData ( CVector<uint8_t>& vecbyData, const int iNumBytes );
 
+    // Copy a received raw frame, or conceal it if pbyData is null. Call once per
+    // raw frame, in order, directly after GetData(); no extra jitter is added.
+    void ProcessRawAudio ( int16_t* psFrame, const int iNumSamples, const int iNumCh, const uint8_t* pbyData );
+
     void PrepAndSendPacket ( CHighPrioSocket* pSocket, const CVector<uint8_t>& vecbyNPacket, const int iNPacketLen );
 
     void ResetTimeOutCounter() { iConTimeOut = iConTimeOutStartVal; }
@@ -192,6 +196,8 @@ public:
 protected:
     bool ProtocolIsEnabled();
 
+    bool PeekNextRawSamples ( int16_t* psOut, const int iNumCh );
+
     void ResetNetworkTransportProperties()
     {
         // set it to a state were no decoding is ever possible (since we want
@@ -203,6 +209,7 @@ protected:
         iCeltNumCodedBytes    = CELT_MINIMUM_NUM_BYTES;
         iNumAudioChannels     = 1; // mono
         bUseSequenceNumber    = false;
+        sLastRawSample[0] = sLastRawSample[1] = 0;
     }
 
     // connection parameters
@@ -221,6 +228,11 @@ protected:
     bool             bDoAutoSockBufSize;
     bool             bUseSequenceNumber;
     uint8_t          iSendSequenceNumber;
+
+    // last raw PCM sample per channel emitted for this client (packet loss
+    // concealment endpoint; zero is the correct initial value because that is
+    // what the stream is before any audio arrives)
+    std::atomic<int16_t> sLastRawSample[2] = { { 0 }, { 0 } };
 
     // network output conversion buffer
     CConvBuf<uint8_t> ConvBuf;

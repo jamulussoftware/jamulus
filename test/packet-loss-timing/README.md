@@ -13,6 +13,25 @@ not implemented here. Implement and verify **one numbered step per turn**,
 unless a step explicitly says it can be run in parallel. An agent should not
 start the next step after completing its assigned step.
 
+## Agent hand-off and knowledge persistence
+
+- Read this plan, including the notes for the assigned step and any earlier
+  steps it depends on, before running commands. Reuse verified tooling and
+  evidence rather than rediscovering them from scratch.
+- **Persist reusable knowledge in this plan before handing off each turn**,
+  even if the assigned step is incomplete or blocked. The final chat message
+  and ignored build output alone are not a hand-off: future agents may not
+  see them. Add notes to the relevant step or shared section; if there is
+  nothing new to preserve, say so rather than duplicating existing notes.
+- Record reproducible commands, required environment and dependencies,
+  revision IDs and output paths, and relevant source links. Explain pitfalls,
+  workarounds and failed attempts, distinguishing verified facts from
+  assumptions and untested ideas. Keep older history and evidence intact.
+- Flag prerequisites or limitations that later steps need to know, but do
+  not start those steps in the same turn. Mark a step complete only when its
+  stated acceptance criteria are met; record partial results and blockers
+  explicitly.
+
 ## Goal and acceptance criteria
 
 Determine whether recovering from packet loss changes the real-time behaviour
@@ -100,6 +119,7 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Plan updated; repository state checked after rebase (no timing run) | 2026-12-21T19:47:50Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `a37c58bc78231c05f1528e92bbefa96041b0bed2` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `bd8d053231096383f45b8700c796b5cc534de0b3` (rebase base) |
 | Step 1 clean build attempt | 2026-12-21T20:02:45Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step1-20261221` |
 | Step 1 clean build resumed with `-j2` | 2026-12-21T20:06:56Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step1-20261221` |
+| Step 1 tooling committed; no new executable build | 2026-12-21T20:38:28Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `a57ed86782e45fd64af3adf60e7c797e12474d59` | `bd8d053231096383f45b8700c796b5cc534de0b3` | — |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -118,8 +138,11 @@ pylint test/packet-loss-timing/build.py test/packet-loss-timing/test_build.py
 ```
 
 The build uses the default `qmake` and `make`; override them with `--qmake`
-and `--make`. Each revision is checked out in an isolated local clone under
-`build/packet-loss-timing/sources/<build-id>/`, leaving the working tree alone.
+and `--make`. It runs `qmake Jamulus.pro CONFIG+=release` followed by
+`make -j2 release` (the default; `--jobs` overrides it). Both builds use the
+same commands and toolchain. Each revision is checked out in an isolated local
+clone under `build/packet-loss-timing/sources/<build-id>/`, leaving the working
+tree alone.
 The release executables are copied to
 `build/packet-loss-timing/bins/<build-id>/main` and `branch` (plus `base` if
 the merge base differs from `main`). The manifest and logs are under
@@ -143,11 +166,40 @@ The `step1-20261221` clean builds passed for `main`
 (`21f223aca84b787b179753817a9c7a8ffd6810d3`). The binaries are
 `build/packet-loss-timing/bins/step1-20261221/main` and `branch`; the build
 manifest is `build/packet-loss-timing/runs/step1-20261221/manifest.json`.
+The toolchain was Linux x86_64, Qt 6.11.2 (`/opt/Qt/6.11.2/gcc_64`),
+GCC 15.2.0 and JACK 1.9.22 development libraries; the private daemon was
+PipeWire 1.6.2. The application versions report `3.12.6dev-bd8d0532` and
+`3.12.6dev-21f223ac`; these are short Git descriptions, not full revision IDs.
+Use the manifest's full IDs for comparisons. The isolated clones share Git
+objects with the checkout but keep their sources and outputs separate; running
+qmake in each clone lets [Jamulus.pro](../../Jamulus.pro#L16) embed that
+revision's Git description instead of `-nogit`. The later branch commit
+`a57ed86782e45fd64af3adf60e7c797e12474d59` changed only this test directory,
+not application sources. Reuse the existing binaries only when pinning that
+earlier branch revision; otherwise build a new ID from the current refs.
 Both headless servers and both real clients passed startup. The default
 PipeWire user service was unavailable because its mandatory NetJACK2 module
 could not join multicast; the private system-configuration/D-Bus run passed.
 Its log is `build/packet-loss-timing/runs/step1-20261221/pipewire-dbus.log`,
 and the four startup results are in `startup.json` in the same directory.
+Earlier attempts are retained as `manifest-attempt-*.json` and
+`startup-attempt-*`; the build logs are appended to on retries. Five focused
+helper tests passed and pylint scored 10/10. If the managed service fails on
+another host, `systemctl --user status pipewire.service pipewire.socket` and
+`journalctl --user -u pipewire.service` can identify the underlying error.
+
+`pw-jack -p 64` selects PipeWire's JACK compatibility library and requests
+64 samples at 48 kHz; it does **not** start a daemon. The private run gave
+PipeWire a temporary `XDG_RUNTIME_DIR` and `PIPEWIRE_REMOTE=pipewire-0`,
+under a fresh `DBUS_SESSION_BUS_ADDRESS`. Any generator, capture helper or
+JACK diagnostic for that run must inherit the same environment; a separate
+shell using the default runtime will not see the private daemon. The PipeWire
+core still reported a default quantum of 1024 in `pw-cli info 0`; the wrapper
+request and the startup checks did not verify that Jamulus actually used
+64 samples. Step 2 must measure the JACK buffer and negotiated transport
+frame separately. The private daemon also logged that it could not set
+nice level `-11`; this did not block startup, but is not evidence of
+real-time scheduling for acceptance.
 
 ## B. Client/server setup and matrix
 
@@ -189,6 +241,98 @@ unaffected reference or captured at the receive path; do not infer audio from
 the setting alone. See [settings.cpp](../../src/settings.cpp#L629),
 [client.cpp](../../src/client.cpp#L1294) and
 [util.h](../../src/util.h#L524).
+
+### Step 2: connected Linux smoke test
+
+Step 1's `check` command only starts each binary separately: the server gets
+no client, and the client gets no `-c` argument. It waits for startup log
+markers and 0.5 seconds of process survival, then stops it. The client uses
+an empty INI file and is not configured for raw audio. The existing
+`startup.json` and logs therefore do not establish a connection, raw
+negotiation or signal. Reuse the [build helper](build.py) for locating the
+clean binaries and starting private PipeWire, but do not treat its startup
+check as the smoke test. The private driver setup is currently coupled to
+`check_startups()`; preserve the same environment for all JACK processes.
+
+- Run one `main`/`main` session and one `branch`/`branch` session, sequentially.
+  Bind the headless server to loopback with
+  `-s -n --noipv6 --serverbindip4 127.0.0.1 -p <server-port>` and use a
+  separate port per session. Use
+  `-n -j -c 127.0.0.1:<server-port> -p 0 -i <client-ini>` for the real
+  headless client. The client port `0` is permitted; the server port must be
+  nonzero. `--clientname <name>` sets the window title suffix and JACK
+  client name; the JACK name is `Jamulus <name>` and it is not the
+  musician/channel name. Use distinct names if running multiple clients. See
+  [main.cpp](../../src/main.cpp#L532), [util.cpp](../../src/util.cpp#L875),
+  [clientdlg.cpp](../../src/clientdlg.cpp#L972) and
+  [sound.h](../../src/sound/jack/sound.h#L94).
+- The JACK backend registers `input left`, `input right`, `output left` and
+  `output right`. Use `-j`/`--nojackconnect` to prevent automatic physical
+  connections and explicitly connect the test generator to the client's inputs
+  and the client's outputs to a capture helper. Do not connect the generator
+  directly to the capture helper or to the client's outputs. The backend
+  requires 48 kHz; the step 1 private PipeWire setup passed with
+  `pw-jack -p 64`. `pw-top` and `pw-dump` were available on the step 1 host;
+  `jack_bufsize` was not. Where needed, use the JACK API's
+  `jack_get_buffer_size()` (the backend calls it during `CSound::Init()`)
+  and the negotiated transport properties to verify the frame, rather than
+  relying on the PipeWire core's default quantum. See
+  [sound.cpp](../../src/sound/jack/sound.cpp#L93) and
+  [the buffer-size query](../../src/sound/jack/sound.cpp#L345).
+- A single client can verify both directions through its own echo: by default
+  it hears itself in the server mix. Do not use `--mutemyown` (which suppresses
+  that echo) or `-M`/`--mutestream` (which transmits silence and can add local
+  audio back to the output). Generate a known, non-silent signal and check it
+  in client-to-server packets and in server-to-client packets; also capture
+  the JACK output to verify the client receives it. Distinct left/right
+  signals can also check stereo routing. Record signal checks such as
+  peak/RMS or a known tone/frequency
+  and the observed values, not only that a packet or a connection existed.
+  A second client is optional for an unaffected reference; it is not required
+  for this step. See [client.cpp](../../src/client.cpp#L1023) and
+  [the transmit/receive path](../../src/client.cpp#L1665).
+- JSON-RPC is useful to wait for `jamulusclient/getClientInfo` to report
+  `connected` and `jamulusserver/getClients` to list the expected client and
+  channel count. It does **not** expose raw-audio capability, frame size or
+  payload samples; the client channel-level notification is only an integer
+  from 0 to 9 and is not a raw-audio or signal-content check. See
+  [JSON-RPC.md](../../docs/JSON-RPC.md#L157) and
+  [the server RPC fields](../../docs/JSON-RPC.md#L396).
+- Observe `PROTMESSID_RAWAUDIO_SUPPORTED` (ID 36, empty body) from the server,
+  then `PROTMESSID_NETW_TRANSPORT_PROPS` (ID 20) from the client. The server
+  requests these properties on connection; the client can send an initial
+  Opus fallback and updated properties after learning raw support, so wait for
+  the final values. The body has 19 bytes: 4-byte base packet size, 2-byte
+  block-size factor, 1-byte channel count, 4-byte sample rate, 2-byte audio
+  coding type, 2-byte flags and 4-byte audio-coder argument. Protocol fields
+  are little-endian; `CT_OPUS` is 2 (128 samples), `CT_OPUS64` is 3
+  (64 samples), and `NF_WITH_COUNTER` is 1. The codec type is still
+  `CT_OPUS`/`CT_OPUS64` for raw audio; the raw mode is recognised from the
+  payload size. The server and client both use this size to select raw versus
+  Opus. See [protocol.cpp](../../src/protocol.cpp#L1441),
+  [util.h](../../src/util.h#L533), [channel.cpp](../../src/channel.cpp#L460),
+  [server.cpp](../../src/server.cpp#L984) and
+  [client.cpp](../../src/client.cpp#L1368).
+- When observing UDP, recognise protocol frames before treating a datagram as
+  audio: two-byte tag `0`, two-byte ID, one-byte message counter, two-byte
+  body length and two-byte CRC. The frame header is 7 bytes plus the CRC;
+  use the CRC as well as the tag and length, not a size-only guess. Audio is
+  native-endian signed 16-bit PCM, interleaved for stereo; if the transport
+  flag is set, the one-byte audio sequence number is appended after the PCM
+  data. It is distinct from the
+  protocol message counter and is not part of the PCM. Check packets in both
+  directions against the negotiated size and signal. A passive observer is
+  enough for step 2; do not implement the deterministic loss injector (step 3).
+  See [the frame parser](../../src/protocol.cpp#L2720),
+  [the frame format](../../src/protocol.cpp#L55) and
+  [the sequence-number layout](../../src/buffer.h#L387).
+- Retain commands, logs and verification evidence for both sessions (including
+  failures and teardown); use a unique run ID, not the step 1 evidence
+  directory. The no-loss smoke test is not a timing measurement and does not
+  replace steps 6–8. The [unit-testing PR](https://github.com/jamulussoftware/jamulus/pull/3828)
+  provides a QtTest/Python pattern for unit tests and CI result collection;
+  its real client/server smoke test is listed as separate future work, not as
+  tooling provided by that PR.
 
 | Client | Server | Why |
 | --- | --- | --- |
@@ -362,6 +506,13 @@ and server timer scheduling separately.
 Keep generated output under `build/packet-loss-timing/` (ignored by Git);
 place small, reviewable summaries or reproducible commands alongside this
 plan if they need to be shared. Use a unique `run-id` per invocation:
+
+Step 1 already uses `bins/<build-id>/<name>` and stores its manifest, flat
+`<name>-build.log` / `<name>-server.log` / `<name>-client.log`, and
+`startup.json` directly under `runs/<build-id>/`; it does not produce timing
+or loss files. Keep that evidence separate from subsequent run IDs. The
+layout below is for the matrix runner, not a requirement to rename step 1's
+files.
 
 ```text
 build/packet-loss-timing/

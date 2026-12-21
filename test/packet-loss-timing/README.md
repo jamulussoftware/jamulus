@@ -8,7 +8,7 @@ Licensed under AGPL 3.0 or any later version. See COPYING for details.
 
 This directory is reserved for tooling and evidence to assess worst-case timing
 for raw-audio packet-loss interpolation on `packet-loss-interpolation`. This
-document is a plan; the build, injection and timing tools described below are
+document is a plan; the injection and timing tools described below are
 not implemented here. Implement and verify **one numbered step per turn**,
 unless a step explicitly says it can be run in parallel. An agent should not
 start the next step after completing its assigned step.
@@ -33,19 +33,19 @@ turn. Start on **Linux** using a headless server and real clients, with dummy
 JACK if necessary. Windows/macOS and real audio devices are follow-up
 platform checks, not prerequisites for the initial Linux implementation.
 
-| Step | Scope for one turn | Done when |
-| --- | --- | --- |
-| 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. |
-| 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. |
-| 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. |
-| 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. |
-| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. |
-| 6. Add the matrix runner and evidence format | Add tooling to select and run one pair, direction and scenario and to collect its outputs. | One clean scenario can be run by a documented command and produces the evidence files defined below, with a clear pass/fail and teardown. A full matrix run is not required yet. |
-| 7. Run the clean matrix | Run all four pairs with no loss, then deterministic loss in each direction and both directions. | All required combinations have results or explicit failures; repeat runs, logs and loss verification are retained. No instrumentation is used for acceptance. |
-| 8. Run the instrumented matrix | Repeat the same matrix with the matching instrumented builds, using the same schedules and settings. | Diagnostic results are recorded and compared with step 7; differences attributable to probes are identified or marked unresolved. |
-| 9. Run scaling and stress cases | Run 2, 10 and near 150 clients; include server thread and frame-size modes. | The workload results and any failures are retained; `main`/`main` versus `branch`/`branch` is sufficient at full load. |
-| 10. Run optional controls and report | Run the separate random 2% loss test, mixed raw/Opus control and real-device/platform checks where available; summarise all evidence. | The report distinguishes measured results from unavailable controls and explains any overruns without attributing them to interpolation without evidence. |
-| 11. Automate revision history | Add automatic history updates to build/run and rebase tooling. This can follow step 1 independently; it is not required to implement that step. | A test verifies that a build attempt (including failure) and a successful rebase append the correct IDs without replacing older rows. Until then, update the table manually. |
+| Step | Scope for one turn | Done when | &nbsp; |
+| --- | --- | --- | --- |
+| 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. | ✅ |
+| 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | &nbsp; |
+| 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | &nbsp; |
+| 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | &nbsp; |
+| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | &nbsp; |
+| 6. Add the matrix runner and evidence format | Add tooling to select and run one pair, direction and scenario and to collect its outputs. | One clean scenario can be run by a documented command and produces the evidence files defined below, with a clear pass/fail and teardown. A full matrix run is not required yet. | &nbsp; |
+| 7. Run the clean matrix | Run all four pairs with no loss, then deterministic loss in each direction and both directions. | All required combinations have results or explicit failures; repeat runs, logs and loss verification are retained. No instrumentation is used for acceptance. | &nbsp; |
+| 8. Run the instrumented matrix | Repeat the same matrix with the matching instrumented builds, using the same schedules and settings. | Diagnostic results are recorded and compared with step 7; differences attributable to probes are identified or marked unresolved. | &nbsp; |
+| 9. Run scaling and stress cases | Run 2, 10 and near 150 clients; include server thread and frame-size modes. | The workload results and any failures are retained; `main`/`main` versus `branch`/`branch` is sufficient at full load. | &nbsp; |
+| 10. Run optional controls and report | Run the separate random 2% loss test, mixed raw/Opus control and real-device/platform checks where available; summarise all evidence. | The report distinguishes measured results from unavailable controls and explains any overruns without attributing them to interpolation without evidence. | &nbsp; |
+| 11. Automate revision history | Add automatic history updates to build/run and rebase tooling. This can follow step 1 independently; it is not required to implement that step. | A test verifies that a build attempt (including failure) and a successful rebase append the correct IDs without replacing older rows. Until then, update the table manually. | &nbsp; |
 
 If a prerequisite is missing, implement or rerun only the failing step and
 report the blocker; do not silently skip it. For a separate agent turn, select
@@ -98,11 +98,56 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | --- | --- | --- | --- | --- | --- |
 | Plan updated; repository state checked (no timing run) | 2026-12-21T19:20:00Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `e610705638d9eae648a33118a5d5085e65e92ae2` | `bd8d053231096383f45b8700c796b5cc534de0b3` | — |
 | Plan updated; repository state checked after rebase (no timing run) | 2026-12-21T19:47:50Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `a37c58bc78231c05f1528e92bbefa96041b0bed2` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `bd8d053231096383f45b8700c796b5cc534de0b3` (rebase base) |
+| Step 1 clean build attempt | 2026-12-21T20:02:45Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step1-20261221` |
+| Step 1 clean build resumed with `-j2` | 2026-12-21T20:06:56Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step1-20261221` |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
 instrumented builds are for diagnosis. Keep their output separate and do not
 substitute an instrumented `main` for a clean `main`.
+
+### Step 1: clean Linux builds and startup checks
+
+Run from the repository root:
+
+```sh
+python3 test/packet-loss-timing/build.py build --build-id step1-20261221 --jobs 2
+python3 test/packet-loss-timing/build.py check --build-id step1-20261221 --dummy-pipewire
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/test_build.py
+```
+
+The build uses the default `qmake` and `make`; override them with `--qmake`
+and `--make`. Each revision is checked out in an isolated local clone under
+`build/packet-loss-timing/sources/<build-id>/`, leaving the working tree alone.
+The release executables are copied to
+`build/packet-loss-timing/bins/<build-id>/main` and `branch` (plus `base` if
+the merge base differs from `main`). The manifest and logs are under
+`build/packet-loss-timing/runs/<build-id>/`. The startup check runs server
+and client separately, not a connected smoke test; it retains logs and
+`startup.json`. It waits for startup output, requires the process to remain
+alive, and then stops it. The client uses JACK; the optional `--client-prefix`
+is passed as a command prefix, so other JACK wrappers can also be used.
+`--main <commit>` and `--branch <commit>` pin revisions; if `main` moves, keep
+the same explicit main commit for subsequent comparisons. The helper does not
+update the history table: add a row manually before a build attempt.
+`--dummy-pipewire` starts a private PipeWire daemon under a fresh D-Bus
+session and temporary runtime directory. It uses the system configuration
+(`/usr/share/pipewire/pipewire.conf`, or `--pipewire-config`) rather than
+user-specific mandatory modules, and stops the daemon on exit. To use an
+already running JACK/PipeWire instance instead, omit it and pass
+`--client-prefix 'pw-jack -p 64'`.
+
+The `step1-20261221` clean builds passed for `main`
+(`bd8d053231096383f45b8700c796b5cc534de0b3`) and `branch`
+(`21f223aca84b787b179753817a9c7a8ffd6810d3`). The binaries are
+`build/packet-loss-timing/bins/step1-20261221/main` and `branch`; the build
+manifest is `build/packet-loss-timing/runs/step1-20261221/manifest.json`.
+Both headless servers and both real clients passed startup. The default
+PipeWire user service was unavailable because its mandatory NetJACK2 module
+could not join multicast; the private system-configuration/D-Bus run passed.
+Its log is `build/packet-loss-timing/runs/step1-20261221/pipewire-dbus.log`,
+and the four startup results are in `startup.json` in the same directory.
 
 ## B. Client/server setup and matrix
 

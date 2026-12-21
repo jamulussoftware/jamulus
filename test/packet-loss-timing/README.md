@@ -15,14 +15,26 @@ start the next step after completing its assigned step.
 
 ## Agent hand-off and knowledge persistence
 
-- Read this plan, including the notes for the assigned step and any earlier
-  steps it depends on, before running commands. Reuse verified tooling and
-  evidence rather than rediscovering them from scratch.
+- Read this plan before running commands, including the
+  [generalised reusable knowledge](#generalised-reusable-knowledge), the
+  notes for the assigned step and any earlier steps it depends on. Reuse
+  verified tooling and evidence rather than rediscovering them from scratch.
 - **Persist reusable knowledge in this plan before handing off each turn**,
   even if the assigned step is incomplete or blocked. The final chat message
   and ignored build output alone are not a hand-off: future agents may not
-  see them. Add notes to the relevant step or shared section; if there is
-  nothing new to preserve, say so rather than duplicating existing notes.
+  see them. Review what this chat session actually did and found, not what
+  might happen in unstarted steps. Keep step-specific commands, results and
+  evidence with that step; put generalised lessons in the shared section
+  linked above, never only under the step that happened to uncover them.
+  If there is nothing new to preserve, say so rather than duplicating
+  existing notes.
+- Capture **what went well**, **what problems arose**, and **how each was
+  solved or remains blocked**. Generalise reusable solutions into guidance
+  for later steps (for example, what to verify, what not to infer, and when
+  a workaround is safe to reuse). State why it matters and what evidence
+  supports it; label untested ideas and remaining limitations explicitly.
+  Do not assume that a later agent will read another step's notes; use the
+  shared section for knowledge that could apply beyond its origin.
 - Record reproducible commands, required environment and dependencies,
   revision IDs and output paths, and relevant source links. Explain pitfalls,
   workarounds and failed attempts, distinguishing verified facts from
@@ -31,6 +43,45 @@ start the next step after completing its assigned step.
   not start those steps in the same turn. Mark a step complete only when its
   stated acceptance criteria are met; record partial results and blockers
   explicitly.
+
+## Generalised reusable knowledge
+
+Read this section regardless of the assigned step: its lessons are not
+step-specific. The examples below were first observed during the connected
+smoke test; see [step 2 implementation and evidence](#step-2-implementation-and-evidence)
+for their origin and retained results.
+
+- Verify negotiation and signal separately from process startup. The first
+  transport announcement can still describe raw PCM without a counter
+  (`base_size=256`, `flags=0`); the final announcement for these builds used
+  `base_size=257`, `flags=1`. The final run saw a few early unnumbered raw
+  packets in the client-to-server direction. For later loss tests, wait for
+  the final properties, track the transition explicitly and do not assume
+  every packet has a counter just because the final negotiation does.
+- Allow for startup fade-in when testing signal strength. The final run had
+  1,858/2,420 and 1,856/2,420 server-to-client packets above the smoke
+  signal threshold for `main` and `branch` respectively; early packets were
+  silent or still fading. The JACK helper's cumulative RMS included that
+  period and was close to the test threshold on one run, while its rolling
+  RMS and packet peaks showed the expected full signal. Use post-warm-up
+  windows or rolling RMS and retain the startup samples separately; do not
+  use an all-run RMS alone to reject a working echo. See the server's
+  [fade-in gain](../../src/server.cpp#L916).
+- Keep real-time signal generation and capture separate from Python
+  orchestration, logging and analysis. The JACK helper runs in C++; Python
+  manages processes and observes UDP outside the Jamulus callback. This
+  separation worked with the existing JACK development library, but it is
+  not proof of timing neutrality: later timing runs must account for or
+  remove observer/helper overhead rather than treating this smoke setup as
+  an acceptance baseline.
+- A failed setup attempt is still useful evidence: the first D-Bus wrapper
+  attempt failed before PipeWire started because parent and child both tried
+  to create the run directory exclusively. The general pattern is to reserve
+  a unique run ID once, then allow only the explicitly marked child to reuse
+  it; preserve failed and successful attempts under separate IDs. Likewise,
+  when passive capture is unavailable, a forward-only loopback relay is a
+  viable unprivileged observation method, but it must not silently become a
+  loss injector or be mistaken for a zero-overhead measurement.
 
 ## Goal and acceptance criteria
 

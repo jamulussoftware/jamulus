@@ -55,6 +55,7 @@ private slots:
     void InterpolateStereo();
     void InterpolateFrameSizes();
     void CopyAndConcealRawFrames();
+    void FadeToSilence();
     void ResetRawHistory();
     void PeekNextFrame();
     void PeekWithoutSequenceNumbers();
@@ -91,9 +92,9 @@ void CTestRawAudio::InterpolateStereo()
     QVERIFY ( !Channel.Get ( sFrame ) );
     Channel.ProcessRawAudio ( sFrame, 3, 2, nullptr );
 
-    QCOMPARE ( sFrame[0], int16_t ( -16385 ) );
-    QCOMPARE ( sFrame[1], int16_t ( 16384 ) );
-    QCOMPARE ( sFrame[2], int16_t ( -1 ) );
+    QCOMPARE ( sFrame[0], int16_t ( -16384 ) );
+    QCOMPARE ( sFrame[1], int16_t ( 16383 ) );
+    QCOMPARE ( sFrame[2], int16_t ( 0 ) );
     QCOMPARE ( sFrame[3], int16_t ( 0 ) );
     QCOMPARE ( sFrame[4], int16_t ( 16383 ) );
     QCOMPARE ( sFrame[5], int16_t ( -16384 ) );
@@ -144,18 +145,60 @@ void CTestRawAudio::CopyAndConcealRawFrames()
 
     QVERIFY ( !Channel.Get ( sFrame ) );
     Channel.ProcessRawAudio ( sFrame, 2, 1, nullptr );
-    QCOMPARE ( sFrame[0], int16_t ( 0 ) );
-    QCOMPARE ( sFrame[1], int16_t ( 0 ) );
+    QCOMPARE ( sFrame[0], int16_t ( 13 ) );
+    QCOMPARE ( sFrame[1], int16_t ( 6 ) );
 
     QVERIFY ( Channel.Put ( sNext, 2 ) );
     QVERIFY ( !Channel.Get ( sFrame ) );
     Channel.ProcessRawAudio ( sFrame, 2, 1, nullptr );
-    QCOMPARE ( sFrame[0], int16_t ( 16 ) );
-    QCOMPARE ( sFrame[1], int16_t ( 33 ) );
+    QCOMPARE ( sFrame[0], int16_t ( 20 ) );
+    QCOMPARE ( sFrame[1], int16_t ( 35 ) );
     QVERIFY ( Channel.Get ( sFrame ) );
     Channel.ProcessRawAudio ( sFrame, 2, 1, reinterpret_cast<const uint8_t*> ( sNext ) );
     QCOMPARE ( sFrame[0], int16_t ( 50 ) );
     QCOMPARE ( sFrame[1], int16_t ( 60 ) );
+}
+
+void CTestRawAudio::FadeToSilence()
+{
+    for ( int iNumCh = 1; iNumCh <= 2; iNumCh++ )
+    {
+        for ( int iNumSamples : { SYSTEM_FRAME_SIZE_SAMPLES, DOUBLE_SYSTEM_FRAME_SIZE_SAMPLES } )
+        {
+            CRawAudioChannel Channel ( iNumSamples, iNumCh );
+            CVector<int16_t> vecsFrame ( iNumCh * iNumSamples, -1 );
+            CVector<int16_t> vecsPacket ( iNumCh * iNumSamples, 0 );
+            const int16_t    sSample[2] = { 20, -20 };
+
+            for ( int iCh = 0; iCh < iNumCh; iCh++ )
+            {
+                vecsPacket[( iNumSamples - 1 ) * iNumCh + iCh] = sSample[iCh];
+            }
+            Channel.ProcessRawAudio ( &vecsFrame[0], iNumSamples, iNumCh, reinterpret_cast<const uint8_t*> ( &vecsPacket[0] ) );
+            QVERIFY ( !Channel.Get ( &vecsFrame[0] ) );
+            Channel.ProcessRawAudio ( &vecsFrame[0], iNumSamples, iNumCh, nullptr );
+
+            for ( int iCh = 0; iCh < iNumCh; iCh++ )
+            {
+                QCOMPARE ( vecsFrame[iCh], int16_t ( iCh == 0 ? 19 : -19 ) );
+                for ( int i = 1; i < iNumSamples; i++ )
+                {
+                    QVERIFY ( qAbs ( vecsFrame[i * iNumCh + iCh] ) <= qAbs ( vecsFrame[( i - 1 ) * iNumCh + iCh] ) );
+                }
+                QCOMPARE ( vecsFrame[( iNumSamples - 1 ) * iNumCh + iCh], int16_t ( 0 ) );
+            }
+
+            for ( int iFrame = 0; iFrame < 2; iFrame++ )
+            {
+                QVERIFY ( !Channel.Get ( &vecsFrame[0] ) );
+                Channel.ProcessRawAudio ( &vecsFrame[0], iNumSamples, iNumCh, nullptr );
+                for ( int i = 0; i < vecsFrame.Size(); i++ )
+                {
+                    QCOMPARE ( vecsFrame[i], int16_t ( 0 ) );
+                }
+            }
+        }
+    }
 }
 
 void CTestRawAudio::ResetRawHistory()

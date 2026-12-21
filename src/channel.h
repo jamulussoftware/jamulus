@@ -97,8 +97,9 @@ public:
 
     EGetDataStat GetData ( CVector<uint8_t>& vecbyData, const int iNumBytes );
 
-    // Copy a received raw frame, or conceal it if pbyData is null. Call once per
-    // raw frame, in order, directly after GetData(); no extra jitter is added.
+    // Copy a received raw frame, or conceal it if pbyData is null using the next
+    // buffered frame or silence as the endpoint. Call once per raw frame, in order,
+    // directly after GetData(); no extra jitter is added.
     void ProcessRawAudio ( int16_t* psFrame, const int iNumSamples, const int iNumCh, const uint8_t* pbyData );
 
     void PrepAndSendPacket ( CHighPrioSocket* pSocket, const CVector<uint8_t>& vecbyNPacket, const int iNPacketLen );

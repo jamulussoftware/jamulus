@@ -675,23 +675,19 @@ void CChannel::ProcessRawAudio ( int16_t* psFrame, const int iNumSamples, const 
     {
         int16_t sTo[2] = { 0, 0 };
 
-        if ( PeekNextRawSamples ( sTo, iNumCh ) )
-        {
-            for ( int iCh = 0; iCh < iNumCh; iCh++ )
-            {
-                const int iFrom = sLastRawSample[iCh].load ( std::memory_order_relaxed );
-                const int iTo   = sTo[iCh];
+        // Only a valid buffered frame overwrites the zero endpoints.
+        PeekNextRawSamples ( sTo, iNumCh );
 
-                for ( int i = 0; i < iNumSamples; i++ )
-                {
-                    // The lost frame is the interior of the segment, not its endpoints.
-                    psFrame[i * iNumCh + iCh] = static_cast<int16_t> ( iFrom + ( ( iTo - iFrom ) * ( i + 1 ) ) / ( iNumSamples + 1 ) );
-                }
-            }
-        }
-        else
+        for ( int iCh = 0; iCh < iNumCh; iCh++ )
         {
-            memset ( psFrame, 0, iNumBytes );
+            const int iFrom = sLastRawSample[iCh].load ( std::memory_order_relaxed );
+            const int iTo   = sTo[iCh];
+
+            for ( int i = 0; i < iNumSamples; i++ )
+            {
+                // The lost frame is the interior of the segment, not its endpoints.
+                psFrame[i * iNumCh + iCh] = static_cast<int16_t> ( ( iFrom * ( iNumSamples - i ) + iTo * ( i + 1 ) ) / ( iNumSamples + 1 ) );
+            }
         }
     }
 

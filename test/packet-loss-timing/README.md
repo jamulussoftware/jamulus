@@ -55,7 +55,7 @@ platform checks, not prerequisites for the initial Linux implementation.
 | Step | Scope for one turn | Done when | &nbsp; |
 | --- | --- | --- | --- |
 | 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. | ✅ |
-| 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | &nbsp; |
+| 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ |
 | 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | &nbsp; |
 | 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | &nbsp; |
 | 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | &nbsp; |
@@ -120,6 +120,7 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Step 1 clean build attempt | 2026-12-21T20:02:45Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step1-20261221` |
 | Step 1 clean build resumed with `-j2` | 2026-12-21T20:06:56Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step1-20261221` |
 | Step 1 tooling committed; no new executable build | 2026-12-21T20:38:28Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `a57ed86782e45fd64af3adf60e7c797e12474d59` | `bd8d053231096383f45b8700c796b5cc534de0b3` | — |
+| Step 2 connected smoke; reused pinned step 1 executables | 2026-12-21T20:56:15Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step2-20261221-final` |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -252,7 +253,8 @@ an empty INI file and is not configured for raw audio. The existing
 negotiation or signal. Reuse the [build helper](build.py) for locating the
 clean binaries and starting private PipeWire, but do not treat its startup
 check as the smoke test. The private driver setup is currently coupled to
-`check_startups()`; preserve the same environment for all JACK processes.
+`check_startups()`; the smoke runner reuses it with its own callback and
+preserves the same environment for all JACK processes.
 
 - Run one `main`/`main` session and one `branch`/`branch` session, sequentially.
   Bind the headless server to loopback with
@@ -333,6 +335,52 @@ check as the smoke test. The private driver setup is currently coupled to
   provides a QtTest/Python pattern for unit tests and CI result collection;
   its real client/server smoke test is listed as separate future work, not as
   tooling provided by that PR.
+
+#### Step 2 implementation and evidence
+
+Run from the repository root:
+
+```sh
+python3 test/packet-loss-timing/smoke.py --build-id step1-20261221 --run-id step2-20261221-final --dummy-pipewire
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/smoke.py test/packet-loss-timing/test_build.py test/packet-loss-timing/test_smoke.py
+clang-format --dry-run --Werror test/packet-loss-timing/smoke_jack.cpp
+```
+
+The smoke runner compiles [smoke_jack.cpp](smoke_jack.cpp) with `c++`,
+`-std=c++11`, and the existing JACK development library (`-ljack`); it needs
+no new dependency. The JACK helper generates 440 Hz left and 660 Hz right
+at amplitudes 0.25 and 0.20, connects only to the real Jamulus client's
+input/output ports, and captures its output. The runner verifies actual JACK
+buffer size 64, raw negotiation (ID 36, then ID 20), 48 kHz stereo, 257-byte
+raw packets (256 PCM plus counter), known tones in both UDP directions, and
+the captured JACK output. It waits for counter-enabled transport before
+starting the default three-second observation period. The UDP observer is a
+forward-only loopback relay: it sends every datagram unchanged and does not
+implement loss injection. This avoids a privilege requirement; creating an
+`AF_PACKET` socket for passive loopback capture returned `EPERM` on this
+host. The observer's source port differs from the real client and server
+ports; it does not require elevated privileges.
+
+The `step2-20261221-final` run passed for both `main`/`main` and `branch`/`branch`
+using the pinned step 1 application binaries. The later plan-only commit
+`8a5cf088fcc2729eac109815e3fc4444504450e8` changed no application sources.
+Both pairs saw 2,419 or more counter-bearing packets in each direction, no
+sequence gaps, and fitted tone amplitudes of 0.24997 / 0.19998. The JACK
+helper reported 64 samples and peak capture levels of about 0.25 / 0.20;
+server, JACK helper and client all exited with status 0 in both pairs.
+Evidence: `build/packet-loss-timing/runs/step2-20261221-final/status.json`,
+`main/` and `branch/` (each containing `status.json`, `packets.jsonl`,
+`client.ini`, `client.log`, `server.log`, `jack.log`), plus `pipewire.log`
+and `jack-build.log`. The UDP observer and JACK helper add their own load;
+this is connectivity and signal evidence, not timing or real-device
+scheduling acceptance. The 10 Python tests passed, pylint scored 10/10, and
+the C++ formatter check passed.
+The first wrapper attempt (`step2-20261221-attempt1`) failed before starting
+PipeWire because both the parent and D-Bus child tried to create the run
+directory exclusively. The runner now allows re-entry only under its D-Bus
+marker; the earlier empty directory is retained, and subsequent attempts
+used new run IDs.
 
 | Client | Server | Why |
 | --- | --- | --- |

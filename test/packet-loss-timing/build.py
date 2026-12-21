@@ -291,9 +291,10 @@ def wait_pipewire(process, environment, log, timeout):
     raise ValueError(f"PipeWire did not become ready ({timeout}s): {log}")
 
 
-def start_dummy_pipewire(args):
+def start_dummy_pipewire(args, action=check_startups, log=None):
     """Start a private dummy PipeWire under the fresh D-Bus session."""
-    log = run_path(args.build_id) / "pipewire-dbus.log"
+    if log is None:
+        log = run_path(args.build_id) / "pipewire-dbus.log"
     command = [executable("pipewire"), "-c", args.pipewire_config]
     if not args.client_prefix:
         args.client_prefix = "pw-jack -p 64"
@@ -307,7 +308,7 @@ def start_dummy_pipewire(args):
                               stderr=subprocess.STDOUT) as process:
             try:
                 wait_pipewire(process, environment, log, args.timeout)
-                check_startups(args, environment)
+                action(args, environment)
             finally:
                 stop_process(process)
 

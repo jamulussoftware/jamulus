@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+#
+# Copyright (c) 2026
+# Author(s):
+#  The Jamulus Development Team
+# Licensed under AGPL 3.0 or any later version. See COPYING for details.
+#
+# Temporary nftables loss for Jamulus; see --help. No Jamulus build is needed.
+# IPv6 is deliberately unsupported; this acknowledged limitation does not affect
+# the tool's purpose of testing IPv4 Jamulus clients.
+
+"""Manage isolated, temporary nftables packet loss for Jamulus."""
+
+import argparse
+from contextlib import contextmanager
+import fcntl
+import ipaddress
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+
+TABLE = "jamulus_loss"
+FAMILY = "inet"
+PORT_SPAN = 100
+SERVER_PORT = 22124
+LOSS_PERCENT = 2
+SETS = {
+    "client_ipv4": "ipv4_addr",
+    "server_port": "inet_service",
+    "client_starts": "inet_service",
+    "client_to_server_drop": "inet_service",
+    "server_to_client": "inet_service",
+}
+DIRECTIONS = ("client_to_server_drop", "server_to_client")
+RULES = {
+    "prerouting": ("client-to-server: seen", "client-to-server: dropped"),
+    "output": ("server-to-client: seen", "server-to-client: dropped"),
+}
+
+
+class LossError(Exception):
+    """An invalid request or an unexpected nftables state."""
+
+
+class PrivilegeError(LossError):
+    """sudo could not authenticate without an interactive terminal."""
+
+
+def nft(*args, data=None):
+    """Run nft, elevating only if this process is not already root."""
+    use_sudo = os.geteuid() != 0
+    command = ["sudo", "-A", "nft"] if use_sudo else ["nft"]
+    try:
+        result = subprocess.run(command + list(args), input=data, text=True,
+                                capture_output=True, check=False)
+    except OSError as error:
+        raise LossError(f"cannot run nft: {error}") from error
+    if result.returncode:
+        message = result.stderr.strip() or f"nft exited with status {result.returncode}"
+        if use_sudo and result.stderr.lower().startswith("sudo:") and any(
+                phrase in result.stderr.lower() for phrase in
+                ("askpass", "password is required", "terminal is required", "no tty",
+                 "unable to read password")):
+            raise PrivilegeError("sudo authentication is required; run this command with sudo "
+                                 "so it can prompt for your password") from None
+        raise LossError(message)
+    return result.stdout
+
+
+def privilege_hint(argv):
+    """Suggest the current invocation with sudo, preserving shell quoting."""
+    script = sys.argv[0] if os.path.basename(sys.argv[0]) == "nft_jamulus_loss" else \
+        os.path.relpath(__file__)
+    return " ".join(shlex.quote(value) for value in ["sudo", script] + argv)
+
+
+@contextmanager
+def configuration_lock(exclusive=True):
+    """Serialise this network namespace's configuration changes across invocations."""
+    try:
+        descriptor = os.open("/proc/self/ns/net", os.O_RDONLY)
+    except OSError as error:
+        raise LossError(f"cannot open network namespace for locking: {error}") from error
+    try:
+        try:
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    fcntl.flock(descriptor, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) |
+                                fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as error:
+                    if time.monotonic() >= deadline:
+                        raise LossError("network namespace lock is busy; retry after "
+                                        "other operations finish") from error
+                    time.sleep(0.1)
+        except OSError as error:
+            raise LossError(f"cannot lock network namespace: {error}") from error
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def objects(data, kind):
+    """Extract objects of one kind from nft's JSON output."""
+    return [item[kind] for item in data if kind in item]
+
+
+def listing(*args):
+    """Read and validate nft's JSON envelope."""
+    try:
+        data = json.loads(nft("-j", *args))
+        if not isinstance(data["nftables"], list):
+            raise TypeError
+        return data["nftables"]
+    except (KeyError, TypeError, ValueError) as error:
+        raise LossError("nft returned invalid JSON") from error
+
+
+def exists():
+    """Distinguish an absent table from an nft permission or other error."""
+    return any(table.get("family") == FAMILY and table.get("name") == TABLE
+               for table in objects(listing("list", "tables"), "table"))
+
+
+def elements(value):
+    """Extract scalar and range elements from nft's set or element JSON."""
+    if isinstance(value, list):
+        return [item for entry in value for item in elements(entry)]
+    if isinstance(value, (str, int)):
+        return [value]
+    if isinstance(value, dict):
+        if "range" in value and len(value["range"]) == 2:
+            return [tuple(value["range"])]
+        for key in ("elem", "val", "set"):
+            if key in value:
+                return elements(value[key])
+    raise LossError("nft returned an unsupported set element")
+
+
+def state(data=None):
+    """Read the managed table and reject a table we cannot safely modify."""
+    if data is None:
+        data = listing("list", "table", FAMILY, TABLE)
+    sets = {item["name"]: item for item in objects(data, "set")}
+    for name, datatype in SETS.items():
+        if name not in sets or sets[name].get("type") != datatype:
+            raise LossError(f"table {TABLE} is not managed by this script (missing {name})")
+    if "client_ipv6" in sets and elements(sets["client_ipv6"].get("elem", [])):
+        raise LossError("the existing managed table contains an unsupported IPv6 client")
+    for name in DIRECTIONS:
+        if "interval" not in sets[name].get("flags", []):
+            raise LossError(f"table {TABLE} has an invalid interval set: {name}")
+    validate_chains(data)
+    values = {}
+    for name in SETS:
+        values[name] = elements(sets[name].get("elem", []))
+        for item in objects(data, "element"):
+            if item["name"] == name:
+                values[name] += elements(item.get("elem", []))
+    return values
+
+
+def validate_chains(data):
+    """Ensure the named table still contains the rules we manage."""
+    for item in objects(data, "chain"):
+        if item["name"] in RULES and (
+                item.get("type") != "filter" or item.get("hook") != item["name"] or
+                item.get("prio") != -10):
+            raise LossError(f"table {TABLE} has an invalid chain: {item['name']}")
+    chains = {item["name"] for item in objects(data, "chain")}
+    if not set(RULES).issubset(chains):
+        raise LossError(f"table {TABLE} is missing its loss chains")
+    comments = [(item.get("chain"), item.get("comment")) for item in objects(data, "rule")]
+    for chain, labels in RULES.items():
+        for label in labels:
+            if comments.count((chain, label)) not in (1, 2):
+                raise LossError(f"table {TABLE} is missing its IPv4 loss rules")
+
+
+def counters(data):
+    """Read the IPv4 counters for each direction, without resetting them."""
+    totals = {chain: {"seen": [0, 0], "dropped": [0, 0]} for chain in RULES}
+    for rule in objects(data, "rule"):
+        chain = rule.get("chain")
+        if chain not in RULES or rule.get("comment") not in RULES[chain]:
+            continue
+        name = ("seen", "dropped")[RULES[chain].index(rule["comment"])]
+        for expr in rule.get("expr", []):
+            if isinstance(expr.get("counter"), dict):
+                counter = expr["counter"]
+                totals[chain][name][0] += counter["packets"]
+                totals[chain][name][1] += counter["bytes"]
+                break
+        else:
+            raise LossError(f"nft returned no counter for {rule['comment']}")
+    return totals
+
+
+def status(current, counts):
+    """Print configured ports and non-resetting packet/byte counters."""
+    if current is None:
+        print("Jamulus loss: inactive")
+        return
+    print(f"Client IP: {client(current)}")
+    print(f"Server UDP port: {current['server_port'][0]}")
+    for start in sorted(current["client_starts"]):
+        in_loss = contains(current[DIRECTIONS[0]], start)
+        out_loss = contains(current[DIRECTIONS[1]], start)
+        mode = ("both" if in_loss and out_loss else "client-to-server" if in_loss else
+                "server-to-client" if out_loss else "none")
+        print(f"Client UDP ports: {start}-{start + PORT_SPAN - 1} ({mode})")
+    if not current["client_starts"]:
+        print("Client UDP ports: none")
+    for chain, labels in RULES.items():
+        direction = labels[0].split(":", maxsplit=1)[0]
+        seen, dropped = counts[chain]["seen"], counts[chain]["dropped"]
+        print(f"{direction}: seen {seen[0]} packets / {seen[1]} bytes; "
+              f"dropped {dropped[0]} packets / {dropped[1]} bytes")
+
+
+def client(values):
+    """Validate and return the address recorded for the managed table."""
+    addresses = values["client_ipv4"]
+    if len(addresses) != 1:
+        raise LossError("the managed table must contain exactly one IPv4 client address")
+    return address(addresses[0])
+
+
+def address(value):
+    """Parse a client IPv4 address; IPv6 is deliberately unsupported."""
+    try:
+        result = ipaddress.IPv4Address(value)
+    except ValueError as error:
+        raise LossError(f"Invalid IPv4 address: {value}") from error
+    if result.is_unspecified or result.is_multicast or result.is_reserved or result in (
+            ipaddress.IPv4Address("127.0.0.0"), ipaddress.IPv4Address("127.255.255.255")):
+        raise LossError(f"Invalid IPv4 client address: {value} (reserved address)")
+    if int(result) & 255 in (0, 255):
+        for network in connected_networks():
+            if network.prefixlen < 31 and result in network and result in (
+                    network.network_address, network.broadcast_address):
+                raise LossError(f"Invalid IPv4 client address: {value} "
+                                f"(network or broadcast address for {network})")
+    return result
+
+
+def connected_networks():
+    """Read directly connected IPv4 networks; remote subnet masks are not known."""
+    try:
+        result = subprocess.run(["ip", "-j", "-4", "route", "show", "table", "main", "scope",
+                                 "link"], text=True, capture_output=True, check=False)
+    except OSError as error:
+        raise LossError(f"cannot determine connected IPv4 networks: {error}") from error
+    if result.returncode:
+        raise LossError(f"cannot determine connected IPv4 networks: {result.stderr.strip()}")
+    try:
+        routes = json.loads(result.stdout)
+        return [ipaddress.IPv4Network(route["dst"], strict=False) for route in routes
+                if route.get("dst") not in (None, "default")]
+    except (KeyError, TypeError, ValueError) as error:
+        raise LossError("ip returned invalid IPv4 routes") from error
+
+
+def port(value):
+    """Parse a decimal port or client starting port."""
+    if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= 65535:
+        raise LossError("ports must be decimal numbers from 1 to 65535")
+    return int(value)
+
+
+def server_port_argument(value):
+    """Report invalid command-line server ports through argparse."""
+    try:
+        return port(value)
+    except LossError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def validate_starts(starts):
+    """Require distinct, nonoverlapping, complete 100-port ranges."""
+    if any(start + PORT_SPAN - 1 > 65535 for start in starts):
+        raise LossError(f"client starting ports must not exceed {65536 - PORT_SPAN}")
+    ordered = sorted(starts)
+    if any(right < left + PORT_SPAN for left, right in zip(ordered, ordered[1:])):
+        raise LossError("client port ranges overlap; choose distinct, nonoverlapping ranges")
+
+
+def contains(values, start):
+    """Check whether the full requested range is represented."""
+    for value in values:
+        if isinstance(value, tuple) and value[0] <= start and start + PORT_SPAN - 1 <= value[1]:
+            return True
+    return False
+
+
+def directions(starts):
+    """Return the direction memberships requested by add."""
+    return {DIRECTIONS[0]: set(starts[:2]), DIRECTIONS[1]: set(starts[1:])}
+
+
+def render_set(name, values):
+    """Render an atomic flush and replacement for a managed set."""
+    lines = [f"flush set {FAMILY} {TABLE} {name}"]
+    if values:
+        formatted = ", ".join(str(value) for value in sorted(values))
+        lines.append(f"add element {FAMILY} {TABLE} {name} {{ {formatted} }}")
+    return lines
+
+
+def render_ranges(name, starts):
+    """Render the ranges for one direction."""
+    return render_set(name, [f"{start}-{start + PORT_SPAN - 1}" for start in starts])
+
+
+def render_table():
+    """Render a fresh managed table; it never touches the main firewall."""
+    lines = [f"table {FAMILY} {TABLE} {{"]
+    for name, datatype in SETS.items():
+        flags = " flags interval;" if name in DIRECTIONS else ""
+        lines.append(f"    set {name} {{ type {datatype};{flags} }}")
+    for chain, (family, payload) in (("prerouting", ("saddr", "dport")),
+                                      ("output", ("daddr", "sport"))):
+        lines.extend([f"    chain {chain} {{",
+                      f"        type filter hook {chain} priority -10; policy accept;"])
+        direction = DIRECTIONS[0 if chain == "prerouting" else 1]
+        selector = f"ip {family} @client_ipv4"
+        client_port = "sport" if chain == "prerouting" else "dport"
+        match = f"udp {payload} @server_port {selector} udp {client_port} @{direction}"
+        labels = RULES[chain]
+        condition = "<= 99" if LOSS_PERCENT == 100 else f"< {LOSS_PERCENT}"
+        lines.append(f'        {match} counter comment "{labels[0]}"')
+        lines.append(f'        {match} numgen random mod 100 {condition} '
+                     f'counter drop comment "{labels[1]}"')
+        lines.append("    }")
+    lines.append("}")
+    return lines
+
+
+def apply(address_value, starts, current, server_port=None):
+    """Create or update only the managed table and its sets."""
+    if current is None:
+        lines = render_table()
+        lines += render_set("client_ipv4", [str(address_value)])
+        lines += render_set("server_port", [SERVER_PORT if server_port is None else server_port])
+    else:
+        if client(current) != address_value:
+            raise LossError("client_ip does not match the existing managed table")
+        if server_port is not None and current["server_port"] != [server_port]:
+            raise LossError("server_port does not match the existing managed table")
+        lines = []
+    lines += render_set("client_starts", starts)
+    for name, members in directions(starts).items():
+        lines += render_ranges(name, members)
+    nft("-f", "-", data="\n".join(lines) + "\n")
+
+
+def remove(start, current):
+    """Delete the whole table or remove a starting port from both sets."""
+    if current is None:
+        return
+    if start is None:
+        nft("delete", "table", FAMILY, TABLE)
+        return
+    starts = current["client_starts"]
+    if start not in starts:
+        raise LossError("the client starting port is not configured")
+    remaining = [value for value in starts if value != start]
+    lines = render_set("client_starts", remaining)
+    for name in DIRECTIONS:
+        members = [value for value in remaining if contains(current[name], value)]
+        lines += render_ranges(name, members)
+    nft("-f", "-", data="\n".join(lines) + "\n")
+
+
+def main(argv=None):
+    """Parse and execute an add, delete or status request."""
+    parser = argparse.ArgumentParser(
+        description="Temporarily drop 2% of UDP traffic in each selected direction. "
+                    "The three client starting ports are client-to-server only, both, "
+                    "and server-to-client only. Other ports are unaffected. "
+                    "Run on the host where Jamulus generates its UDP replies; containers "
+                    "or forwarded traffic are not covered in the server-to-client direction. "
+                    "Only IPv4 client addresses are supported. "
+                    "Remove the temporary rules explicitly with delete when finished.",
+        epilog="Each range covers N to N+99. Jamulus can retry beyond N+99 when ports "
+               "are busy; choose bases at least 200 apart to avoid overlap in that case. "
+               "If NAT rewrites client ports, use the starting ports seen by the server. "
+               "The script calls sudo -A when not run as root; if authentication is required, "
+               "rerun the command with sudo. A firewall reload is not "
+               "a reliable cleanup mechanism. If interrupted during add or delete, "
+               "check status again after any surviving nft process finishes.")
+    parser.add_argument("--server_port", "--server-port", metavar="PORT",
+                        type=server_port_argument, default=argparse.SUPPRESS,
+                        help=f"Jamulus server UDP port (first add defaults to {SERVER_PORT}; "
+                             "later commands reuse the existing port if omitted)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    add = commands.add_parser("add", help="create or replace the configured client and ranges")
+    add.add_argument("--server_port", "--server-port", metavar="PORT", type=server_port_argument,
+                     default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    add.add_argument("client_ip")
+    add.add_argument("n1", help="starting port: client-to-server loss only")
+    add.add_argument("n2", help="starting port: loss in both directions")
+    add.add_argument("n3", help="starting port: server-to-client loss only")
+    delete = commands.add_parser("delete", help="remove everything, or one client range")
+    delete.add_argument("--server_port", "--server-port", metavar="PORT",
+                        type=server_port_argument, default=argparse.SUPPRESS,
+                        help=argparse.SUPPRESS)
+    delete.add_argument("port", nargs="?", help="client starting port to remove from both sets")
+    show = commands.add_parser("status", help="show configured ports and packet/byte counters")
+    show.add_argument("--server_port", "--server-port", metavar="PORT",
+                      type=server_port_argument, default=argparse.SUPPRESS,
+                      help=argparse.SUPPRESS)
+    argv = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "status":
+            execute(args)
+        else:
+            with configuration_lock():
+                execute(args)
+    except PrivilegeError as error:
+        print(f"nft_jamulus_loss: {error}\nTry: {privilege_hint(argv)}", file=sys.stderr)
+        return 1
+    except LossError as error:
+        print(f"nft_jamulus_loss: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def execute(args):
+    """Run a command while holding the network namespace configuration lock."""
+    if args.command == "add":
+        address_value = address(args.client_ip)
+        starts = [port(value) for value in (args.n1, args.n2, args.n3)]
+        validate_starts(starts)
+        current = state() if exists() else None
+        apply(address_value, starts, current, getattr(args, "server_port", None))
+    elif args.command == "delete" and args.port is None and not hasattr(args, "server_port"):
+        if exists():
+            state()
+            nft("delete", "table", FAMILY, TABLE)
+    else:
+        data = listing("list", "table", FAMILY, TABLE) if exists() else None
+        current = state(data) if data is not None else None
+        if current is not None and hasattr(args, "server_port"):
+            if current["server_port"] != [args.server_port]:
+                raise LossError("server_port does not match the existing managed table")
+        if args.command == "status":
+            status(current, counters(data) if data is not None else None)
+        elif args.port is None:
+            if current is not None:
+                nft("delete", "table", FAMILY, TABLE)
+        else:
+            start = port(args.port)
+            remove(start, current)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

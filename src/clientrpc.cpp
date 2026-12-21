@@ -137,14 +137,14 @@ CClientRpc::CClientRpc ( CClient* pClient, CClientSettings* pSettings, CRpcServe
                   for ( const auto& serverInfo : vecServerInfo )
                   {
                       QJsonObject objServerInfo{
-                          { "address", serverInfo.HostAddr.toString() },
+                          { "address", serverInfo.HostAddr4.toString() },
                           { "name", serverInfo.strName },
                           { "countryId", serverInfo.eCountry },
                           { "country", QLocale::countryToString ( serverInfo.eCountry ) },
                           { "city", serverInfo.strCity },
                       };
                       arrServerInfo.append ( objServerInfo );
-                      pClient->CreateCLServerListPingMes ( serverInfo.HostAddr );
+                      pClient->CreateCLServerListPingMes ( serverInfo.HostAddr4 );
                   }
                   pRpcServer->BroadcastNotification ( "jamulusclient/serverListReceived",
                                                       QJsonObject{
@@ -190,7 +190,7 @@ CClientRpc::CClientRpc ( CClient* pClient, CClientSettings* pSettings, CRpcServe
         // Start asynchronous address resolution with lambda callback slot
         bool accepted = NetworkUtil::ResolveAddress (
             jsonDirectoryIp.toString(),
-            false, // Currently IPv4 only for directories
+            pClient->IsIPv6Available(),
             pClient,
             [pClient, pRpcServer] ( const QHostInfo& info, quint16 port ) {
                 // this callback runs later, after the RPC handler has returned
@@ -203,10 +203,11 @@ CClientRpc::CClientRpc ( CClient* pClient, CClientSettings* pSettings, CRpcServe
                     return;
                 }
 
-                // select a usable IPv4 address
+                // select a usable IPv4 or IPv6 address
                 for ( const QHostAddress& addr : info.addresses() )
                 {
-                    if ( addr.protocol() == QAbstractSocket::IPv4Protocol )
+                    if ( addr.protocol() == QAbstractSocket::IPv4Protocol ||
+                         ( addr.protocol() == QAbstractSocket::IPv6Protocol && pClient->IsIPv6Available() ) )
                     {
                         CHostAddress haDirectoryAddress ( addr, port );
 

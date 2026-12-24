@@ -422,8 +422,7 @@ protected:
         return bHandled;
     }
 
-public slots:
-    void keyPressEvent ( QKeyEvent* pEvent )
+    void keyPressEvent ( QKeyEvent* pEvent ) override
     {
         // block escape key
         if ( pEvent->key() != Qt::Key_Escape )

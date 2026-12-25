@@ -1027,8 +1027,6 @@ void CClient::OnClientIDReceived ( int iServerChanID )
     // make sure we got a real channel (should never occur)
     if ( iChanID == INVALID_INDEX )
     {
-        SetConnectionState ( CS_DISCONNECTED );
-        emit ConnectingFailed ( tr ( "Unexpected client ID." ) );
         return;
     }
 

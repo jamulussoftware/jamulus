@@ -163,7 +163,8 @@ void CChannel::SetEnable ( const bool bNEnStat )
     // if channel is not enabled, reset time out count and protocol
     if ( !bNEnStat )
     {
-        iConTimeOut = 0;
+        iConTimeOut       = 0;
+        sLastRawSample[0] = sLastRawSample[1] = 0;
         Protocol.Reset();
     }
 }
@@ -197,6 +198,8 @@ void CChannel::SetAudioStreamProperties ( const EAudComprType eNewAudComprType,
 
     Mutex.lock();
     {
+        const bool bResetRawSamples = ( iNumAudioChannels != iNewNumAudioChannels ) || ( iCeltNumCodedBytes != iNewCeltNumCodedBytes );
+
         // store new values
         eAudioCompressionType = eNewAudComprType;
         iNumAudioChannels     = iNewNumAudioChannels;
@@ -225,6 +228,11 @@ void CChannel::SetAudioStreamProperties ( const EAudComprType eNewAudComprType,
 
         MutexSocketBuf.lock();
         {
+            if ( bResetRawSamples )
+            {
+                sLastRawSample[0] = sLastRawSample[1] = 0;
+            }
+
             // init socket buffer
             SockBuf.SetUseDoubleSystemFrameSize ( eAudioCompressionType == CT_OPUS ); // NOTE must be set BEFORE the init()
             SockBuf.Init ( iCeltNumCodedBytes, iCurSockBufNumFrames, bUseSequenceNumber );
@@ -464,21 +472,18 @@ void CChannel::OnNetTranspPropsReceived ( CNetworkTransportProps NetworkTranspor
 
         Mutex.lock();
         {
+            const int iNewCeltNumCodedBytes =
+                static_cast<int> ( NetworkTransportProps.iBaseNetworkPacketSize ) - ( ( NetworkTransportProps.eFlags == NF_WITH_COUNTER ) ? 1 : 0 );
+            const bool bResetRawSamples = ( iNumAudioChannels != static_cast<int> ( NetworkTransportProps.iNumAudioChannels ) ) ||
+                                          ( iCeltNumCodedBytes != iNewCeltNumCodedBytes );
+
             // store received parameters
             eAudioCompressionType = NetworkTransportProps.eAudioCodingType;
             iNumAudioChannels     = static_cast<int> ( NetworkTransportProps.iNumAudioChannels );
             iNetwFrameSizeFact    = NetworkTransportProps.iBlockSizeFact;
             iNetwFrameSize        = static_cast<int> ( NetworkTransportProps.iBaseNetworkPacketSize );
             bUseSequenceNumber    = ( NetworkTransportProps.eFlags == NF_WITH_COUNTER );
-
-            if ( bUseSequenceNumber )
-            {
-                iCeltNumCodedBytes = iNetwFrameSize - 1; // per definition 1 byte counter
-            }
-            else
-            {
-                iCeltNumCodedBytes = iNetwFrameSize;
-            }
+            iCeltNumCodedBytes    = iNewCeltNumCodedBytes;
 
             // update maximum number of frames for fade in counter (only needed for server)
             // and audio frame size
@@ -499,6 +504,11 @@ void CChannel::OnNetTranspPropsReceived ( CNetworkTransportProps NetworkTranspor
 
             MutexSocketBuf.lock();
             {
+                if ( bResetRawSamples )
+                {
+                    sLastRawSample[0] = sLastRawSample[1] = 0;
+                }
+
                 // update socket buffer (the network block size is a multiple of the
                 // minimum network frame size)
                 SockBuf.SetUseDoubleSystemFrameSize ( eAudioCompressionType == CT_OPUS ); // NOTE must be set BEFORE the init()
@@ -646,6 +656,69 @@ EPutDataStat CChannel::PutAudioData ( const CVector<uint8_t>& vecbyData, const i
     }
 
     return eRet;
+}
+
+void CChannel::ProcessRawAudio ( int16_t* psFrame, const int iNumSamples, const int iNumCh, const uint8_t* pbyData )
+{
+    if ( ( iNumSamples <= 0 ) || ( iNumCh != 1 && iNumCh != 2 ) )
+    {
+        return;
+    }
+
+    const int iNumBytes = iNumSamples * iNumCh * static_cast<int> ( sizeof ( int16_t ) );
+
+    if ( pbyData != nullptr )
+    {
+        memcpy ( psFrame, pbyData, iNumBytes );
+    }
+    else
+    {
+        int16_t sTo[2] = { 0, 0 };
+
+        // Only a valid buffered frame overwrites the zero endpoints.
+        PeekNextRawSamples ( sTo, iNumCh );
+
+        for ( int iCh = 0; iCh < iNumCh; iCh++ )
+        {
+            const int iFrom = sLastRawSample[iCh].load ( std::memory_order_relaxed );
+            const int iTo   = sTo[iCh];
+
+            for ( int i = 0; i < iNumSamples; i++ )
+            {
+                // The lost frame is the interior of the segment, not its endpoints.
+                psFrame[i * iNumCh + iCh] = static_cast<int16_t> ( ( iFrom * ( iNumSamples - i ) + iTo * ( i + 1 ) ) / ( iNumSamples + 1 ) );
+            }
+        }
+    }
+
+    const int iLast = ( iNumSamples - 1 ) * iNumCh;
+
+    for ( int iCh = 0; iCh < iNumCh; iCh++ )
+    {
+        sLastRawSample[iCh].store ( psFrame[iLast + iCh], std::memory_order_relaxed );
+    }
+}
+
+bool CChannel::PeekNextRawSamples ( int16_t* psOut, const int iNumCh )
+{
+    bool bOk = false;
+
+    MutexSocketBuf.lock();
+    {
+        const uint8_t* pbyData = nullptr;
+
+        if ( ( iNumCh == 1 || iNumCh == 2 ) && ( iNumCh * static_cast<int> ( sizeof ( int16_t ) ) <= iCeltNumCodedBytes ) &&
+             SockBuf.PeekNextValid ( pbyData ) )
+        {
+            // raw PCM travels as native-endian int16_t (the receive path is a
+            // plain memcpy), so it is read back the same way
+            memcpy ( psOut, pbyData, iNumCh * sizeof ( int16_t ) );
+            bOk = true;
+        }
+    }
+    MutexSocketBuf.unlock();
+
+    return bOk;
 }
 
 EGetDataStat CChannel::GetData ( CVector<uint8_t>& vecbyData, const int iNumBytes )

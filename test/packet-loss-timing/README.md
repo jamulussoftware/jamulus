@@ -1,0 +1,652 @@
+<!--
+Copyright (c) 2026
+Author(s): The Jamulus Development Team
+Licensed under AGPL 3.0 or any later version. See COPYING for details.
+-->
+
+# Raw-audio packet-loss timing test plan
+
+This directory is reserved for tooling and evidence to assess worst-case timing
+for raw-audio packet-loss interpolation on `packet-loss-interpolation`. This
+document is a plan; the injection and timing tools described below are
+not implemented here. Implement and verify **one numbered step per turn**,
+unless a step explicitly says it can be run in parallel. An agent should not
+start the next step after completing its assigned step.
+
+## Agent hand-off and knowledge persistence
+
+- Read this plan before running commands, including the
+  [generalised reusable knowledge](#generalised-reusable-knowledge), the
+  notes for the assigned step and any earlier steps it depends on. Reuse
+  verified tooling and evidence rather than rediscovering them from scratch.
+- **Persist reusable knowledge in this plan before handing off each turn**,
+  even if the assigned step is incomplete or blocked. The final chat message
+  and ignored build output alone are not a hand-off: future agents may not
+  see them. Review what this chat session actually did and found, not what
+  might happen in unstarted steps. Keep step-specific commands, results and
+  evidence with that step; put generalised lessons in the shared section
+  linked above, never only under the step that happened to uncover them.
+  If there is nothing new to preserve, say so rather than duplicating
+  existing notes.
+- Capture **what went well**, **what problems arose**, and **how each was
+  solved or remains blocked**. Generalise reusable solutions into guidance
+  for later steps (for example, what to verify, what not to infer, and when
+  a workaround is safe to reuse). State why it matters and what evidence
+  supports it; label untested ideas and remaining limitations explicitly.
+  Do not assume that a later agent will read another step's notes; use the
+  shared section for knowledge that could apply beyond its origin.
+- Record reproducible commands, required environment and dependencies,
+  revision IDs and output paths, and relevant source links. Explain pitfalls,
+  workarounds and failed attempts, distinguishing verified facts from
+  assumptions and untested ideas. Keep older history and evidence intact.
+- Flag prerequisites or limitations that later steps need to know, but do
+  not start those steps in the same turn. Mark a step complete only when its
+  stated acceptance criteria are met; record partial results and blockers
+  explicitly.
+
+## Generalised reusable knowledge
+
+Read this section regardless of the assigned step: its lessons are not
+step-specific. The examples below were first observed during the connected
+smoke test; see [step 2 implementation and evidence](#step-2-implementation-and-evidence)
+for their origin and retained results.
+
+- Verify negotiation and signal separately from process startup. The first
+  transport announcement can still describe raw PCM without a counter
+  (`base_size=256`, `flags=0`); the final announcement for these builds used
+  `base_size=257`, `flags=1`. The final run saw a few early unnumbered raw
+  packets in the client-to-server direction. For later loss tests, wait for
+  the final properties, track the transition explicitly and do not assume
+  every packet has a counter just because the final negotiation does.
+- Allow for startup fade-in when testing signal strength. The final run had
+  1,858/2,420 and 1,856/2,420 server-to-client packets above the smoke
+  signal threshold for `main` and `branch` respectively; early packets were
+  silent or still fading. The JACK helper's cumulative RMS included that
+  period and was close to the test threshold on one run, while its rolling
+  RMS and packet peaks showed the expected full signal. Use post-warm-up
+  windows or rolling RMS and retain the startup samples separately; do not
+  use an all-run RMS alone to reject a working echo. See the server's
+  [fade-in gain](../../src/server.cpp#L916).
+- Keep real-time signal generation and capture separate from Python
+  orchestration, logging and analysis. The JACK helper runs in C++; Python
+  manages processes and observes UDP outside the Jamulus callback. This
+  separation worked with the existing JACK development library, but it is
+  not proof of timing neutrality: later timing runs must account for or
+  remove observer/helper overhead rather than treating this smoke setup as
+  an acceptance baseline.
+- A failed setup attempt is still useful evidence: the first D-Bus wrapper
+  attempt failed before PipeWire started because parent and child both tried
+  to create the run directory exclusively. The general pattern is to reserve
+  a unique run ID once, then allow only the explicitly marked child to reuse
+  it; preserve failed and successful attempts under separate IDs. Likewise,
+  when passive capture is unavailable, a forward-only loopback relay is a
+  viable unprivileged observation method, but it must not silently become a
+  loss injector or be mistaken for a zero-overhead measurement.
+
+## Goal and acceptance criteria
+
+Determine whether recovering from packet loss changes the real-time behaviour
+of either endpoint, and identify which work or contention accounts for any
+increase. The requirement is that audio processing remains viable for **every
+frame** at the minimum supported cycle time, not just that an average is below
+the deadline. At 48 kHz, 64 samples give **1.333 ms** and 128 samples give
+**2.667 ms**. The applicable deadline is the actual audio callback/server
+cycle, not merely the frame size used for a single network packet. Record
+deadline overruns and audio underruns/overruns explicitly; do not treat a
+sampled run without overruns as proof that none can occur.
+
+## Implementation steps
+
+The steps are ordered so each has a testable hand-off. The technical sections
+below are shared specifications, not extra steps to implement in the same
+turn. Start on **Linux** using a headless server and real clients, with dummy
+JACK if necessary. Windows/macOS and real audio devices are follow-up
+platform checks, not prerequisites for the initial Linux implementation.
+
+| Step | Scope for one turn | Done when | &nbsp; |
+| --- | --- | --- | --- |
+| 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. | ✅ |
+| 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ |
+| 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | &nbsp; |
+| 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | &nbsp; |
+| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | &nbsp; |
+| 6. Add the matrix runner and evidence format | Add tooling to select and run one pair, direction and scenario and to collect its outputs. | One clean scenario can be run by a documented command and produces the evidence files defined below, with a clear pass/fail and teardown. A full matrix run is not required yet. | &nbsp; |
+| 7. Run the clean matrix | Run all four pairs with no loss, then deterministic loss in each direction and both directions. | All required combinations have results or explicit failures; repeat runs, logs and loss verification are retained. No instrumentation is used for acceptance. | &nbsp; |
+| 8. Run the instrumented matrix | Repeat the same matrix with the matching instrumented builds, using the same schedules and settings. | Diagnostic results are recorded and compared with step 7; differences attributable to probes are identified or marked unresolved. | &nbsp; |
+| 9. Run scaling and stress cases | Run 2, 10 and near 150 clients; include server thread and frame-size modes. | The workload results and any failures are retained; `main`/`main` versus `branch`/`branch` is sufficient at full load. | &nbsp; |
+| 10. Run optional controls and report | Run the separate random 2% loss test, mixed raw/Opus control and real-device/platform checks where available; summarise all evidence. | The report distinguishes measured results from unavailable controls and explains any overruns without attributing them to interpolation without evidence. | &nbsp; |
+| 11. Automate revision history | Add automatic history updates to build/run and rebase tooling. This can follow step 1 independently; it is not required to implement that step. | A test verifies that a build attempt (including failure) and a successful rebase append the correct IDs without replacing older rows. Until then, update the table manually. | &nbsp; |
+
+If a prerequisite is missing, implement or rerun only the failing step and
+report the blocker; do not silently skip it. For a separate agent turn, select
+one step by number. Once tooling exists, a timing run may select one scenario
+from that step and record it as a partial run; it must not claim that the
+whole step is complete.
+
+## A. Build comparable executables
+
+Provide tooling that builds and names two clean executables:
+
+| Name | Source | Purpose |
+| --- | --- | --- |
+| `main` | `main` | Baseline: behaviour and timing as it is |
+| `branch` | `packet-loss-interpolation` | Behaviour and timing with interpolation |
+
+Both must support client **and** server mode: a `serveronly` build cannot run
+client tests. Use separate build directories and the same release/optimised
+configuration, compiler, Qt version, flags and target platform. Record the
+commit IDs and build commands; if `main` has moved since the branch diverged,
+also build and report the branch's base commit as a control for unrelated
+changes. If a divergence is found, pin the `main` commit for the comparison
+rather than silently switching baselines mid-run. See
+[COMPILING.md](../../COMPILING.md) for platform instructions. Use
+`build/packet-loss-timing/` for builds and generated evidence; it is ignored
+by Git. Keep tooling in `test/packet-loss-timing/`.
+
+Record the full `main` commit ID in this plan whenever a `main` build runs
+(even if it fails), and whenever `packet-loss-interpolation` is rebased.
+Until step 11, do this manually. That step should make the build/run tooling
+append a row to the history below before starting the build and make the
+rebase workflow append a row after a successful rebase. The history table
+belongs to this plan, not the ignored build directory.
+For a build, record the ID actually checked out for that build, not a later
+`main` tip. For a rebase, record the `main` tip that was used as the rebase
+base; if a different base was used, record that separately and say so. Include
+the branch and merge-base IDs, UTC date/time, event and run/build ID where
+applicable. Retain earlier rows when IDs change, so timing results can be
+traced to their baseline. The commands to obtain the IDs are:
+
+```sh
+git rev-parse --verify refs/heads/main
+git rev-parse --verify refs/heads/packet-loss-interpolation
+git merge-base refs/heads/main refs/heads/packet-loss-interpolation
+```
+
+### Recorded `main` commits
+
+| Event | UTC date/time | `main` commit | Branch commit | Merge base | Run/build ID or rebase base |
+| --- | --- | --- | --- | --- | --- |
+| Plan updated; repository state checked (no timing run) | 2026-12-21T19:20:00Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `e610705638d9eae648a33118a5d5085e65e92ae2` | `bd8d053231096383f45b8700c796b5cc534de0b3` | — |
+| Plan updated; repository state checked after rebase (no timing run) | 2026-12-21T19:47:50Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `a37c58bc78231c05f1528e92bbefa96041b0bed2` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `bd8d053231096383f45b8700c796b5cc534de0b3` (rebase base) |
+| Step 1 clean build attempt | 2026-12-21T20:02:45Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step1-20261221` |
+| Step 1 clean build resumed with `-j2` | 2026-12-21T20:06:56Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step1-20261221` |
+| Step 1 tooling committed; no new executable build | 2026-12-21T20:38:28Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `a57ed86782e45fd64af3adf60e7c797e12474d59` | `bd8d053231096383f45b8700c796b5cc534de0b3` | — |
+| Step 2 connected smoke; reused pinned step 1 executables | 2026-12-21T20:56:15Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step2-20261221-final` |
+
+Provide a way to build matching **instrumented** variants, `main-instrumented`
+and `branch-instrumented`. The clean builds are the acceptance baseline; the
+instrumented builds are for diagnosis. Keep their output separate and do not
+substitute an instrumented `main` for a clean `main`.
+
+### Step 1: clean Linux builds and startup checks
+
+Run from the repository root:
+
+```sh
+python3 test/packet-loss-timing/build.py build --build-id step1-20261221 --jobs 2
+python3 test/packet-loss-timing/build.py check --build-id step1-20261221 --dummy-pipewire
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/test_build.py
+```
+
+The build uses the default `qmake` and `make`; override them with `--qmake`
+and `--make`. It runs `qmake Jamulus.pro CONFIG+=release` followed by
+`make -j2 release` (the default; `--jobs` overrides it). Both builds use the
+same commands and toolchain. Each revision is checked out in an isolated local
+clone under `build/packet-loss-timing/sources/<build-id>/`, leaving the working
+tree alone.
+The release executables are copied to
+`build/packet-loss-timing/bins/<build-id>/main` and `branch` (plus `base` if
+the merge base differs from `main`). The manifest and logs are under
+`build/packet-loss-timing/runs/<build-id>/`. The startup check runs server
+and client separately, not a connected smoke test; it retains logs and
+`startup.json`. It waits for startup output, requires the process to remain
+alive, and then stops it. The client uses JACK; the optional `--client-prefix`
+is passed as a command prefix, so other JACK wrappers can also be used.
+`--main <commit>` and `--branch <commit>` pin revisions; if `main` moves, keep
+the same explicit main commit for subsequent comparisons. The helper does not
+update the history table: add a row manually before a build attempt.
+`--dummy-pipewire` starts a private PipeWire daemon under a fresh D-Bus
+session and temporary runtime directory. It uses the system configuration
+(`/usr/share/pipewire/pipewire.conf`, or `--pipewire-config`) rather than
+user-specific mandatory modules, and stops the daemon on exit. To use an
+already running JACK/PipeWire instance instead, omit it and pass
+`--client-prefix 'pw-jack -p 64'`.
+
+The `step1-20261221` clean builds passed for `main`
+(`bd8d053231096383f45b8700c796b5cc534de0b3`) and `branch`
+(`21f223aca84b787b179753817a9c7a8ffd6810d3`). The binaries are
+`build/packet-loss-timing/bins/step1-20261221/main` and `branch`; the build
+manifest is `build/packet-loss-timing/runs/step1-20261221/manifest.json`.
+The toolchain was Linux x86_64, Qt 6.11.2 (`/opt/Qt/6.11.2/gcc_64`),
+GCC 15.2.0 and JACK 1.9.22 development libraries; the private daemon was
+PipeWire 1.6.2. The application versions report `3.12.6dev-bd8d0532` and
+`3.12.6dev-21f223ac`; these are short Git descriptions, not full revision IDs.
+Use the manifest's full IDs for comparisons. The isolated clones share Git
+objects with the checkout but keep their sources and outputs separate; running
+qmake in each clone lets [Jamulus.pro](../../Jamulus.pro#L16) embed that
+revision's Git description instead of `-nogit`. The later branch commit
+`a57ed86782e45fd64af3adf60e7c797e12474d59` changed only this test directory,
+not application sources. Reuse the existing binaries only when pinning that
+earlier branch revision; otherwise build a new ID from the current refs.
+Both headless servers and both real clients passed startup. The default
+PipeWire user service was unavailable because its mandatory NetJACK2 module
+could not join multicast; the private system-configuration/D-Bus run passed.
+Its log is `build/packet-loss-timing/runs/step1-20261221/pipewire-dbus.log`,
+and the four startup results are in `startup.json` in the same directory.
+Earlier attempts are retained as `manifest-attempt-*.json` and
+`startup-attempt-*`; the build logs are appended to on retries. Five focused
+helper tests passed and pylint scored 10/10. If the managed service fails on
+another host, `systemctl --user status pipewire.service pipewire.socket` and
+`journalctl --user -u pipewire.service` can identify the underlying error.
+
+`pw-jack -p 64` selects PipeWire's JACK compatibility library and requests
+64 samples at 48 kHz; it does **not** start a daemon. The private run gave
+PipeWire a temporary `XDG_RUNTIME_DIR` and `PIPEWIRE_REMOTE=pipewire-0`,
+under a fresh `DBUS_SESSION_BUS_ADDRESS`. Any generator, capture helper or
+JACK diagnostic for that run must inherit the same environment; a separate
+shell using the default runtime will not see the private daemon. The PipeWire
+core still reported a default quantum of 1024 in `pw-cli info 0`; the wrapper
+request and the startup checks did not verify that Jamulus actually used
+64 samples. Step 2 must measure the JACK buffer and negotiated transport
+frame separately. The private daemon also logged that it could not set
+nice level `-11`; this did not block startup, but is not evidence of
+real-time scheduling for acceptance.
+
+## B. Client/server setup and matrix
+
+Use an isolated, repeatable setup: a headless server (`-s -n`) and real
+clients (for example, `-n -c localhost`); on Linux, use `jackd -d dummy` if no
+audio device is available. Use distinct, non-silent signals and verify that
+raw audio is actually negotiated on both ends. The server must advertise raw
+support; a client may fall back to Opus. Keep an unaffected client as a
+reference where practical. See [AGENTS.md](../../AGENTS.md) and
+[JSON-RPC.md](../../docs/JSON-RPC.md) for headless operation and session
+control.
+
+The client defaults to normal Opus quality and mono; `-n -c localhost` alone
+does not select raw audio. Pass `-i <client-ini>` and supply a separate
+settings file per client. For example, a raw stereo client with a 64-sample
+sound-card preference and small-network-buffer mode enabled can use:
+
+```xml
+<client>
+ <audioquality>3</audioquality>
+ <audiochannels>2</audiochannels>
+ <enableopussmall>1</enableopussmall>
+ <prefsndcrdbufidx>1</prefsndcrdbufidx>
+ <autojitbuf>0</autojitbuf>
+ <jitbuf>10</jitbuf>
+ <jitbufserver>10</jitbufserver>
+</client>
+```
+
+For mono use `audiochannels` `0`; for 128-sample raw frames use a 128-sample
+sound-card buffer (`prefsndcrdbufidx` `2`). The `enableopussmall` flag alone
+does not guarantee a 64-sample frame; verify the actual sound-card/transport
+frame size. The server's `-F`/`--fastupdate` controls its timer, not the
+client's network frame size. Verify the raw-audio capability and transport
+properties: the raw payload size is `samples × audio channels × 2` bytes,
+plus an optional one-byte sequence number; for example, raw stereo 64 is 256
+bytes, or 257 with the counter. A distinct signal should be visible in the
+unaffected reference or captured at the receive path; do not infer audio from
+the setting alone. See [settings.cpp](../../src/settings.cpp#L629),
+[client.cpp](../../src/client.cpp#L1294) and
+[util.h](../../src/util.h#L524).
+
+### Step 2: connected Linux smoke test
+
+Step 1's `check` command only starts each binary separately: the server gets
+no client, and the client gets no `-c` argument. It waits for startup log
+markers and 0.5 seconds of process survival, then stops it. The client uses
+an empty INI file and is not configured for raw audio. The existing
+`startup.json` and logs therefore do not establish a connection, raw
+negotiation or signal. Reuse the [build helper](build.py) for locating the
+clean binaries and starting private PipeWire, but do not treat its startup
+check as the smoke test. The private driver setup is currently coupled to
+`check_startups()`; the smoke runner reuses it with its own callback and
+preserves the same environment for all JACK processes.
+
+- Run one `main`/`main` session and one `branch`/`branch` session, sequentially.
+  Bind the headless server to loopback with
+  `-s -n --noipv6 --serverbindip4 127.0.0.1 -p <server-port>` and use a
+  separate port per session. Use
+  `-n -j -c 127.0.0.1:<server-port> -p 0 -i <client-ini>` for the real
+  headless client. The client port `0` is permitted; the server port must be
+  nonzero. `--clientname <name>` sets the window title suffix and JACK
+  client name; the JACK name is `Jamulus <name>` and it is not the
+  musician/channel name. Use distinct names if running multiple clients. See
+  [main.cpp](../../src/main.cpp#L532), [util.cpp](../../src/util.cpp#L875),
+  [clientdlg.cpp](../../src/clientdlg.cpp#L972) and
+  [sound.h](../../src/sound/jack/sound.h#L94).
+- The JACK backend registers `input left`, `input right`, `output left` and
+  `output right`. Use `-j`/`--nojackconnect` to prevent automatic physical
+  connections and explicitly connect the test generator to the client's inputs
+  and the client's outputs to a capture helper. Do not connect the generator
+  directly to the capture helper or to the client's outputs. The backend
+  requires 48 kHz; the step 1 private PipeWire setup passed with
+  `pw-jack -p 64`. `pw-top` and `pw-dump` were available on the step 1 host;
+  `jack_bufsize` was not. Where needed, use the JACK API's
+  `jack_get_buffer_size()` (the backend calls it during `CSound::Init()`)
+  and the negotiated transport properties to verify the frame, rather than
+  relying on the PipeWire core's default quantum. See
+  [sound.cpp](../../src/sound/jack/sound.cpp#L93) and
+  [the buffer-size query](../../src/sound/jack/sound.cpp#L345).
+- A single client can verify both directions through its own echo: by default
+  it hears itself in the server mix. Do not use `--mutemyown` (which suppresses
+  that echo) or `-M`/`--mutestream` (which transmits silence and can add local
+  audio back to the output). Generate a known, non-silent signal and check it
+  in client-to-server packets and in server-to-client packets; also capture
+  the JACK output to verify the client receives it. Distinct left/right
+  signals can also check stereo routing. Record signal checks such as
+  peak/RMS or a known tone/frequency
+  and the observed values, not only that a packet or a connection existed.
+  A second client is optional for an unaffected reference; it is not required
+  for this step. See [client.cpp](../../src/client.cpp#L1023) and
+  [the transmit/receive path](../../src/client.cpp#L1665).
+- JSON-RPC is useful to wait for `jamulusclient/getClientInfo` to report
+  `connected` and `jamulusserver/getClients` to list the expected client and
+  channel count. It does **not** expose raw-audio capability, frame size or
+  payload samples; the client channel-level notification is only an integer
+  from 0 to 9 and is not a raw-audio or signal-content check. See
+  [JSON-RPC.md](../../docs/JSON-RPC.md#L157) and
+  [the server RPC fields](../../docs/JSON-RPC.md#L396).
+- Observe `PROTMESSID_RAWAUDIO_SUPPORTED` (ID 36, empty body) from the server,
+  then `PROTMESSID_NETW_TRANSPORT_PROPS` (ID 20) from the client. The server
+  requests these properties on connection; the client can send an initial
+  Opus fallback and updated properties after learning raw support, so wait for
+  the final values. The body has 19 bytes: 4-byte base packet size, 2-byte
+  block-size factor, 1-byte channel count, 4-byte sample rate, 2-byte audio
+  coding type, 2-byte flags and 4-byte audio-coder argument. Protocol fields
+  are little-endian; `CT_OPUS` is 2 (128 samples), `CT_OPUS64` is 3
+  (64 samples), and `NF_WITH_COUNTER` is 1. The codec type is still
+  `CT_OPUS`/`CT_OPUS64` for raw audio; the raw mode is recognised from the
+  payload size. The server and client both use this size to select raw versus
+  Opus. See [protocol.cpp](../../src/protocol.cpp#L1441),
+  [util.h](../../src/util.h#L533), [channel.cpp](../../src/channel.cpp#L460),
+  [server.cpp](../../src/server.cpp#L984) and
+  [client.cpp](../../src/client.cpp#L1368).
+- When observing UDP, recognise protocol frames before treating a datagram as
+  audio: two-byte tag `0`, two-byte ID, one-byte message counter, two-byte
+  body length and two-byte CRC. The frame header is 7 bytes plus the CRC;
+  use the CRC as well as the tag and length, not a size-only guess. Audio is
+  native-endian signed 16-bit PCM, interleaved for stereo; if the transport
+  flag is set, the one-byte audio sequence number is appended after the PCM
+  data. It is distinct from the
+  protocol message counter and is not part of the PCM. Check packets in both
+  directions against the negotiated size and signal. A passive observer is
+  enough for step 2; do not implement the deterministic loss injector (step 3).
+  See [the frame parser](../../src/protocol.cpp#L2720),
+  [the frame format](../../src/protocol.cpp#L55) and
+  [the sequence-number layout](../../src/buffer.h#L387).
+- Retain commands, logs and verification evidence for both sessions (including
+  failures and teardown); use a unique run ID, not the step 1 evidence
+  directory. The no-loss smoke test is not a timing measurement and does not
+  replace steps 6–8. The [unit-testing PR](https://github.com/jamulussoftware/jamulus/pull/3828)
+  provides a QtTest/Python pattern for unit tests and CI result collection;
+  its real client/server smoke test is listed as separate future work, not as
+  tooling provided by that PR.
+
+#### Step 2 implementation and evidence
+
+Run from the repository root:
+
+```sh
+python3 test/packet-loss-timing/smoke.py --build-id step1-20261221 --run-id step2-20261221-final --dummy-pipewire
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/smoke.py test/packet-loss-timing/test_build.py test/packet-loss-timing/test_smoke.py
+clang-format --dry-run --Werror test/packet-loss-timing/smoke_jack.cpp
+```
+
+The smoke runner compiles [smoke_jack.cpp](smoke_jack.cpp) with `c++`,
+`-std=c++11`, and the existing JACK development library (`-ljack`); it needs
+no new dependency. The JACK helper generates 440 Hz left and 660 Hz right
+at amplitudes 0.25 and 0.20, connects only to the real Jamulus client's
+input/output ports, and captures its output. The runner verifies actual JACK
+buffer size 64, raw negotiation (ID 36, then ID 20), 48 kHz stereo, 257-byte
+raw packets (256 PCM plus counter), known tones in both UDP directions, and
+the captured JACK output. It waits for counter-enabled transport before
+starting the default three-second observation period. The UDP observer is a
+forward-only loopback relay: it sends every datagram unchanged and does not
+implement loss injection. This avoids a privilege requirement; creating an
+`AF_PACKET` socket for passive loopback capture returned `EPERM` on this
+host. The observer's source port differs from the real client and server
+ports; it does not require elevated privileges.
+
+The `step2-20261221-final` run passed for both `main`/`main` and `branch`/`branch`
+using the pinned step 1 application binaries. The later plan-only commit
+`8a5cf088fcc2729eac109815e3fc4444504450e8` changed no application sources.
+Both pairs saw 2,419 or more counter-bearing packets in each direction, no
+sequence gaps, and fitted tone amplitudes of 0.24997 / 0.19998. The JACK
+helper reported 64 samples and peak capture levels of about 0.25 / 0.20;
+server, JACK helper and client all exited with status 0 in both pairs.
+Evidence: `build/packet-loss-timing/runs/step2-20261221-final/status.json`,
+`main/` and `branch/` (each containing `status.json`, `packets.jsonl`,
+`client.ini`, `client.log`, `server.log`, `jack.log`), plus `pipewire.log`
+and `jack-build.log`. The UDP observer and JACK helper add their own load;
+this is connectivity and signal evidence, not timing or real-device
+scheduling acceptance. The 10 Python tests passed, pylint scored 10/10, and
+the C++ formatter check passed.
+The first wrapper attempt (`step2-20261221-attempt1`) failed before starting
+PipeWire because both the parent and D-Bus child tried to create the run
+directory exclusively. The runner now allows re-entry only under its D-Bus
+marker; the earlier empty directory is retained, and subsequent attempts
+used new run IDs.
+
+| Client | Server | Why |
+| --- | --- | --- |
+| `main` | `main` | Baseline |
+| `branch` | `branch` | Full change |
+| `main` | `branch` | Isolates the branch's server-side concealment |
+| `branch` | `main` | Isolates the branch's client-side concealment |
+
+Run the four pairs in this order of stages:
+
+1. No loss, as a clean baseline for all four pairs.
+2. Deterministic loss, client-to-server only.
+3. Deterministic loss, server-to-client only.
+4. Deterministic loss in both directions.
+5. Optionally, repeat with the existing 2% random network-loss tool as a
+   separate realistic-load test, not as a substitute for deterministic loss.
+
+Run the clean matrix first. Repeat it with the matching instrumented builds
+for diagnostics, not as a replacement for the clean results. Run combinations
+sequentially, not concurrently, and alternate baseline/branch order across
+repeats to reduce systematic bias.
+
+Multi-client tests are for **server scaling and correlated loss**, not for
+measuring the per-client cost of interpolation. One client is enough to
+measure client-side concealment: each client receives one mixed stream from
+the server, not separate streams for every musician. Use the four-pair matrix
+above for the small setup; the full-load comparison can be limited to
+`main`/`main` versus `branch`/`branch`.
+
+## C. Deterministic loss and timing cases
+
+Extend the existing [QtTest harness](../tst_rawaudio.cpp) for exact
+channel-level cases. Its `CRawAudioChannel` can insert packets by sequence
+number and can distinguish a missing frame from a missing next frame. The
+baseline does not necessarily expose the new helper, so add an equivalent
+receive/processing boundary that can be timed on both versions rather than
+assuming identical helpers exist.
+
+Provide a test-side UDP injector, proxy or equivalent hook for the executable
+matrix. Select packets by direction and sequence number, log what was dropped
+and forwarded, and keep the same loss schedule across builds. Do not drop
+control traffic when targeting audio loss. Distinguish protocol messages from
+audio using the [protocol frame format](../../docs/JAMULUS_PROTOCOL.md);
+the transport properties identify whether the trailing counter is present.
+Verify that the selected packets actually reached the receiver path as losses.
+For the no-sequence legacy case, exclude it from sequence-based UDP selection:
+cover it in QtTest, or use a separate explicitly labelled observed-order
+injector mode if end-to-end coverage is needed. The latter must not claim
+sequence-number accuracy. The existing
+[nftables tool](../nft/nft_jamulus_loss) is suitable for a separate IPv4 2%
+random-loss run; it does not provide exact packet scheduling, and its counters
+include traffic on the selected ports, not just raw-audio frames. It also
+does not schedule drops relative to the audio callback.
+
+For timing tests, prebuild packet and output buffers, warm up and keep
+allocation, logging and result formatting outside the timed region. Use a
+monotonic clock and preserve individual samples, not just an average. The
+baseline boundary should cover `GetData()` and the receive-side processing
+that follows it: a no-loss copy plus the baseline's existing loss behaviour
+versus the branch's copy/concealment. Do not require the baseline to expose
+`ProcessRawAudio()`. A branch-only probe around that helper is diagnostic,
+not a like-for-like comparison.
+
+Cover these cases for 64- and 128-sample raw frames, mono and stereo:
+
+| Case | What it exercises |
+| --- | --- |
+| No loss | The normal copy path and baseline cost |
+| One missing frame, next frame already buffered | Look-ahead plus interpolation |
+| One missing frame, next frame unavailable | Zero endpoint plus interpolation |
+| Alternating missing and present frames | Repeated transitions and recovery |
+| Bursts of 2, 3 and 5 consecutive missing frames | Repeated concealment, then recovery |
+| A sustained outage | Repeated silence/endpoints and subsequent recovery |
+| Simultaneous loss on several clients | Server-side load and scheduling |
+| Reordering, delay and sequence-number wrap | Jitter-buffer timing and buffer-window movement |
+| Near-empty and full jitter buffers | Different availability and look-ahead outcomes |
+| No sequence numbers | Legacy mode: no look-ahead; falls back to zero endpoints |
+
+Use a fixed jitter-buffer size for comparable runs. Test automatic resizing
+separately: it can allocate and copy, so report it separately from steady-state
+concealment. Include a mixed raw/Opus workload as a control.
+
+Use these server workloads in increasing order:
+
+| Clients | Purpose |
+| --- | --- |
+| 1 | Per-client and single-channel timing; sufficient for client-side concealment |
+| 2 | One affected and one unaffected client; verify that loss is isolated and the unaffected stream remains usable |
+| 10 | The default server capacity; a representative multi-client comparison |
+| Near 150 | The hard limit; a separate full-load stress test, not required for all four version pairs |
+
+At full load, use raw stereo clients and drop packets for several clients in
+the same server frame; compare that with the same client count and loss
+schedule on `main`. Run the server single-threaded and multithreaded (`-T`),
+including the 64-sample server timer (`-F`/`--fastupdate`). Record the actual
+number of clients and whether every affected client uses raw audio. Mixing and
+sending to all clients already scale with the client count; if both builds
+miss a deadline at maximum load, that alone does not establish that
+interpolation caused it.
+
+## D. Instrument without confusing the probe with the feature
+
+Use equivalent probes at equivalent boundaries on `main` and `branch`:
+
+- Client: `GetData()` plus receive-side processing, and the whole audio
+  callback; record start-to-start intervals and any audio-device errors.
+- Server: `GetData()` plus receive-side processing, and the whole timer
+  callback, including thread-pool waits; record start-to-start intervals.
+- Branch only: optionally add a separate probe around `ProcessRawAudio()` and
+  the look-ahead. It has no corresponding helper on `main`; never treat that
+  branch-only measurement as a like-for-like baseline.
+- Record a separate `GetData()` timing where practical, and note mutex
+  contention separately. The server holds a global mutex across decoding;
+  network reception and decoding can contend. Add a concurrent receive-side
+  workload for the client and simultaneous arrivals for the server.
+
+Use a monotonic clock and preallocated storage. Do not allocate, log, perform
+file I/O or synchronously emit results from a hot path. Keep equivalent probe
+locations and sampling strategies in both versions. Calibrate probe overhead
+and any added contention separately: compare clean versus instrumented runs,
+and measure probe-only overhead independently. If the instrumented build
+misses deadlines that the clean build does not, investigate the probes rather
+than attributing the difference to interpolation.
+
+For acceptance, observe **all** callbacks for deadline overruns; sampling is
+fine for diagnostic traces, not for a claim that no deadline was missed.
+Separate callback duration from start-to-start intervals: a short callback
+can still miss its intended deadline if scheduling delayed its start. Where
+available, corroborate clean runs with external profiling or OS/audio-driver
+diagnostics rather than adding hot-path code. Record client/device scheduling
+and server timer scheduling separately.
+
+## E. Repeat, report and interpret
+
+- Start with at least 60 seconds per scenario after warm-up and repeat several
+  times; increase the duration if it is needed to reproduce a tail event.
+  This is an initial stress-test duration, not proof of an absolute worst case.
+- Keep CPU affinity, hardware, OS, audio backend/device, build options, frame
+  sizes, jitter settings, thread count and client load fixed within a
+  comparison. Record all of them in the results, including whether dummy JACK
+  was used. Do not run competing workloads on the same timing host.
+- For each load run, record CPU and RAM statistics for the server process
+  separately from the host (and from clients if they share the host). Record
+  CPU model, logical/physical core count, available RAM and the CPU affinity
+  or container limits used. Sample process CPU utilisation, RSS and, where
+  available, peak RSS and major page faults; record host CPU utilisation,
+  available RAM and swap activity to identify competing load or memory
+  pressure. Report the sampling interval, average and peak process CPU and
+  RSS, and state whether CPU percentages are per-core or normalised to the
+  host. Sample from outside the audio callback, at a fixed interval (for
+  example, once per second); capture baseline and peak usage during the
+  measured run, not just at shutdown. Keep these statistics with the timing
+  and loss logs so that resource pressure can be compared across builds.
+- For every probe and whole-callback measurement report sample count, p99,
+  p99.9, maximum, overrun count and applicable deadline. Keep raw samples,
+  probe-overhead results and loss logs; report any failed runs or unavailable
+  combinations instead of omitting them.
+- Compare clean `main`/`branch` pairs, then the instrumented pairs, and
+  explain differences between them. Keep the unaffected client and mixed
+  raw/Opus controls separate. If an overrun occurs, preserve the trace and
+  identify whether the time was in copying, concealment, lock contention,
+  buffer resizing, scheduling or unrelated work before attributing it.
+- Use real audio hardware on supported platforms where possible. Dummy JACK
+  can exercise the pipeline, but cannot establish real-device scheduling
+  behaviour; report that limitation. The existing [test project](../rawaudio.pro)
+  provides a QtTest build; use the same release/optimisation settings for
+  timing comparisons.
+
+### Evidence layout and minimum fields
+
+Keep generated output under `build/packet-loss-timing/` (ignored by Git);
+place small, reviewable summaries or reproducible commands alongside this
+plan if they need to be shared. Use a unique `run-id` per invocation:
+
+Step 1 already uses `bins/<build-id>/<name>` and stores its manifest, flat
+`<name>-build.log` / `<name>-server.log` / `<name>-client.log`, and
+`startup.json` directly under `runs/<build-id>/`; it does not produce timing
+or loss files. Keep that evidence separate from subsequent run IDs. The
+layout below is for the matrix runner, not a requirement to rename step 1's
+files.
+
+```text
+build/packet-loss-timing/
+  bins/                       # clean and instrumented executables
+  runs/<run-id>/
+    manifest.json             # commits, commands, configuration, environment
+    loss.jsonl                # direction, sequence/order, action, timestamps
+    timing.jsonl              # one record per probe or callback sample
+    resources.jsonl           # external CPU/RAM/host samples
+    status.json               # pass/fail, errors and teardown status
+    logs/                     # client/server/driver logs and diagnostics
+```
+
+- `manifest.json`: run ID, step and scenario, UTC start/end, `main`, branch
+  and merge-base IDs, executable paths and build IDs, command lines, client
+  and server versions, platform/toolchain/audio backend, frame sizes,
+  channels, jitter settings, client count, thread mode and CPU affinity.
+- `loss.jsonl`: timestamp, direction, client ID, sequence or observed order,
+  action (drop/forward), and schedule ID; record wrap and no-sequence mode
+  explicitly. Include a verification summary showing selected losses reached
+  the receiver path and control traffic was forwarded.
+- `timing.jsonl`: timestamp, endpoint and probe/callback name, duration in
+  nanoseconds, cycle deadline, start-to-start interval where applicable,
+  overrun flag, and optional lock/contention or loss-scenario label. Define
+  whether a sample is a duration or interval; retain all callbacks for
+  acceptance and record the sample count.
+- `resources.jsonl`: timestamp, process/host, CPU utilisation and its basis
+  (per-core or host-normalised), RSS, peak RSS where available, major page
+  faults where available, host available RAM and swap activity, and the
+  sampling interval.
+- `status.json`: expected versus observed scenario counts, summary statistics
+  (p99, p99.9, maximum and overruns), failures, unavailable checks and
+  teardown status. Preserve failed attempts and logs; never present a partial
+  run as a completed matrix.
+
+The implementation should add build/run tooling and timing tests alongside
+this document, and record reproducible commands and evidence when it runs.
+This plan does not claim that any timing measurements have yet been made.

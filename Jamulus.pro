@@ -275,6 +275,7 @@ win32 {
         src/android/androiddebug.cpp
 
     LIBS += -lOpenSLES
+    ANDROID_MIN_SDK_VERSION = 27
     ANDROID_PACKAGE_SOURCE_DIR = $$PWD/android
     DISTFILES += android/AndroidManifest.xml
 

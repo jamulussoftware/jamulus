@@ -5,6 +5,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -24,20 +25,46 @@ void Stop ( int ) { stopped = 1; }
 
 struct Ports
 {
+    struct Frame
+    {
+        unsigned int frame;
+        long long    time;
+        double       peak[2];
+        unsigned int positions[5];
+        float        samples[2][5];
+    };
+
     jack_port_t*                    out[2];
     jack_port_t*                    in[2];
-    unsigned int                    phase = 0;
+    unsigned int                    phase   = 0;
+    bool                            capture = false;
     std::atomic<unsigned int>       frames{ 0 };
     std::atomic<unsigned int>       size{ 0 };
     std::atomic<unsigned int>       samples{ 0 };
     std::atomic<unsigned int>       peak[2];
     std::atomic<unsigned long long> squares[2];
+    std::array<Frame, 4096>         history;
+    std::atomic<unsigned int>       read{ 0 };
+    std::atomic<bool>               overflow{ false };
 };
 
 int Process ( jack_nframes_t frames, void* arg )
 {
     Ports& ports = *static_cast<Ports*> ( arg );
     ports.size.store ( frames );
+    const unsigned int index = ports.frames.load ( std::memory_order_relaxed );
+    Ports::Frame       frame{};
+    frame.frame = index;
+    if ( ports.capture )
+    {
+        frame.time = std::chrono::duration_cast<std::chrono::nanoseconds> ( std::chrono::steady_clock::now().time_since_epoch() ).count();
+        const unsigned int last = frames ? frames - 1 : 0;
+        frame.positions[0]      = 0;
+        frame.positions[1]      = std::min ( 1u, last );
+        frame.positions[2]      = frames / 4;
+        frame.positions[3]      = frames / 2;
+        frame.positions[4]      = last;
+    }
     for ( unsigned int channel = 0; channel < 2; channel++ )
     {
         auto*        out       = static_cast<float*> ( jack_port_get_buffer ( ports.out[channel], frames ) );
@@ -56,14 +83,34 @@ int Process ( jack_nframes_t frames, void* arg )
                 peak = std::max ( peak, static_cast<unsigned int> ( value * 1000000 ) );
             }
         }
+        frame.peak[channel] = peak / 1000000.0;
+        if ( ports.capture )
+        {
+            for ( unsigned int i = 0; i < 5; i++ )
+            {
+                frame.samples[channel][i] = frames ? in[frame.positions[i]] : 0;
+            }
+        }
         ports.squares[channel].fetch_add ( static_cast<unsigned long long> ( square * 1000000000 ) );
         unsigned int old = ports.peak[channel].load();
         while ( old < peak && !ports.peak[channel].compare_exchange_weak ( old, peak ) )
         {}
     }
+    if ( ports.capture )
+    {
+        const unsigned int history = index % ports.history.size();
+        if ( index - ports.read.load ( std::memory_order_acquire ) >= ports.history.size() )
+        {
+            ports.overflow.store ( true );
+        }
+        else
+        {
+            ports.history[history] = frame;
+        }
+    }
     ports.phase += frames;
     ports.samples.fetch_add ( frames );
-    ports.frames.fetch_add ( 1 );
+    ports.frames.store ( index + 1, std::memory_order_release );
     return 0;
 }
 
@@ -93,12 +140,13 @@ int Connect ( jack_client_t* client, Ports& ports, const std::string& target )
 
 int main ( int argc, char** argv )
 {
-    if ( argc != 2 )
+    if ( argc < 2 || argc > 3 || ( argc == 3 && std::strcmp ( argv[2], "--frames" ) != 0 ) )
     {
-        std::fprintf ( stderr, "usage: smoke_jack <Jamulus JACK client name>\n" );
+        std::fprintf ( stderr, "usage: smoke_jack <Jamulus JACK client name> [--frames]\n" );
         return 1;
     }
-    Ports          ports;
+    Ports ports;
+    ports.capture = argc == 3;
     jack_status_t  status;
     jack_client_t* client = jack_client_open ( "packet-loss-smoke", JackNullOption, &status );
     if ( client == nullptr )
@@ -133,6 +181,7 @@ int main ( int argc, char** argv )
     bool               connected          = false;
     unsigned int       previousSamples    = 0;
     unsigned long long previousSquares[2] = { 0, 0 };
+    unsigned int       previousFrame      = 0;
     std::signal ( SIGTERM, Stop );
     std::signal ( SIGINT, Stop );
     while ( !stopped )
@@ -143,7 +192,38 @@ int main ( int argc, char** argv )
             std::printf ( "connected\n" );
         }
         const unsigned int samples = ports.samples.load();
-        if ( samples != 0 )
+        const unsigned int frames  = ports.frames.load ( std::memory_order_acquire );
+        if ( ports.capture )
+        {
+            while ( previousFrame < frames )
+            {
+                const auto& frame = ports.history[previousFrame % ports.history.size()];
+                std::printf ( "frame index=%u time_ns=%lld left_peak=%.6f right_peak=%.6f positions=%u,%u,%u,%u,%u "
+                              "left_samples=%.6f,%.6f,%.6f,%.6f,%.6f right_samples=%.6f,%.6f,%.6f,%.6f,%.6f\n",
+                              frame.frame,
+                              frame.time,
+                              frame.peak[0],
+                              frame.peak[1],
+                              frame.positions[0],
+                              frame.positions[1],
+                              frame.positions[2],
+                              frame.positions[3],
+                              frame.positions[4],
+                              frame.samples[0][0],
+                              frame.samples[0][1],
+                              frame.samples[0][2],
+                              frame.samples[0][3],
+                              frame.samples[0][4],
+                              frame.samples[1][0],
+                              frame.samples[1][1],
+                              frame.samples[1][2],
+                              frame.samples[1][3],
+                              frame.samples[1][4] );
+                previousFrame++;
+                ports.read.store ( previousFrame, std::memory_order_release );
+            }
+        }
+        if ( samples != 0 && ( !ports.capture || samples - previousSamples >= 12000 ) )
         {
             const unsigned int       window = samples - previousSamples;
             const unsigned long long left   = ports.squares[0].load();
@@ -164,7 +244,11 @@ int main ( int argc, char** argv )
             previousSquares[1] = right;
         }
         std::fflush ( stdout );
-        std::this_thread::sleep_for ( std::chrono::milliseconds ( 250 ) );
+        std::this_thread::sleep_for ( std::chrono::milliseconds ( ports.capture ? 10 : 250 ) );
+    }
+    if ( ports.overflow.load() )
+    {
+        std::fprintf ( stderr, "JACK frame capture overflow\n" );
     }
     jack_client_close ( client );
     return 0;

@@ -133,8 +133,9 @@ class Direction:  # pylint: disable=too-many-instance-attributes
         pcm_size = transport["samples"] * transport["channels"] * 2
         if transport["channels"] != 2 or transport["base_size"] != pcm_size + transport["flags"]:
             return None
-        counter = data[-1] if transport["flags"] else None
-        pcm = data[:-1] if transport["flags"] else data
+        block = data[-transport["base_size"]:]
+        counter = block[-1] if transport["flags"] else None
+        pcm = block[:-1] if transport["flags"] else block
         values = signal(pcm, transport["channels"])
         self.count += 1
         if counter is not None:
@@ -252,7 +253,7 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
         commands = {
             "server": [str(self.binary), "-s", "-n", "--noipv6", "--serverbindip4",
                        "127.0.0.1", "-p", str(self.server[1])],
-            "jack": [str(self.directory.parent / "smoke_jack"), jack_name],
+            "jack": self.jack_command(jack_name),
             "client": shlex.split(self.args.client_prefix) +
                       [str(self.binary), "-n", "-j", "--clientname", "smoke-" + self.name,
                        "-i", str(ini), "-p", "0", "-c",
@@ -267,6 +268,10 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
             self.processes[name] = process
         return packet_log
 
+    def jack_command(self, jack_name):
+        """Return the JACK generator/capture command."""
+        return [str(self.directory.parent / "smoke_jack"), jack_name]
+
     def receive(self, packet_log):
         """Forward all datagrams unchanged and inspect validated protocol and raw audio."""
         for sock in select.select([self.front, self.back], [], [], 0.1)[0]:
@@ -276,16 +281,22 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
                     self.client = address
                 if address != self.client:
                     raise ValueError(f"unexpected client address: {address}")
-                self.back.sendto(data, self.server)
                 direction = "client_to_server"
             else:
                 if address != self.server:
                     raise ValueError(f"unexpected server address: {address}")
                 if self.client is None:
                     raise ValueError("server replied before the client sent a datagram")
-                self.front.sendto(data, self.client)
                 direction = "server_to_client"
-            self.inspect(data, direction, packet_log)
+            self.forward(data, direction, packet_log)
+
+    def forward(self, data, direction, packet_log):
+        """Send a datagram to its endpoint and inspect it."""
+        if direction == "client_to_server":
+            self.back.sendto(data, self.server)
+        else:
+            self.front.sendto(data, self.client)
+        self.inspect(data, direction, packet_log)
 
     def inspect(self, data, direction, packet_log):
         """Classify a forwarded datagram and retain its observed properties."""
@@ -317,28 +328,37 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
                 self.transport["sample_rate"] == SAMPLE_RATE and self.transport["factor"] == 1 and
                 self.transport["flags"] == 1 and self.transport["base_size"] == 257)
 
-    def run(self, stack, packet_log):
-        """Wait for connection, then observe for the requested stable period."""
-        self.start(stack, packet_log)
+    def wait_connected(self, packet_log):
+        """Wait for raw negotiation and JACK, checking process health."""
         deadline = time.monotonic() + self.args.timeout
         while time.monotonic() < deadline:
             self.receive(packet_log)
-            for name, process in self.processes.items():
-                if process.poll() is not None:
-                    raise ValueError(f"{name} exited with {process.returncode}: "
-                                     f"{self.directory / (name + '.log')}")
+            self.check_processes()
             if self.raw_supported and self.client_id is not None and self.raw():
                 if "connected" in (self.directory / "jack.log").read_text().splitlines():
                     break
         else:
             raise ValueError(f"timed out waiting for raw negotiation and JACK: {self.directory}")
-        stable = time.monotonic() + self.args.duration
-        while time.monotonic() < stable:
+
+    def check_processes(self):
+        """Report an unexpected child exit with its log."""
+        for name, process in self.processes.items():
+            if process.poll() is not None:
+                raise ValueError(f"{name} exited with {process.returncode}: "
+                                 f"{self.directory / (name + '.log')}")
+
+    def observe_for(self, packet_log, duration):
+        """Forward and inspect packets for the requested period."""
+        deadline = time.monotonic() + duration
+        while time.monotonic() < deadline:
             self.receive(packet_log)
-            for name, process in self.processes.items():
-                if process.poll() is not None:
-                    raise ValueError(f"{name} exited with {process.returncode}: "
-                                     f"{self.directory / (name + '.log')}")
+            self.check_processes()
+
+    def run(self, stack, packet_log):
+        """Wait for connection, then observe for the requested stable period."""
+        self.start(stack, packet_log)
+        self.wait_connected(packet_log)
+        self.observe_for(packet_log, self.args.duration)
         return {name: direction.summary() for name, direction in self.directions.items()}
 
 
@@ -366,17 +386,26 @@ def run_pair(name, binary, directory, args, environment):
                           directions={key: value.summary()
                                       for key, value in session.directions.items()})
         finally:
-            result["commands"] = session.commands
-            result["finished"] = build.utc_now()
-            build.write_json(directory / "status.json", result)
+            finish_running_pair(directory, session, result)
+    finish_pair(directory, session, result)
+    return result
+
+
+def finish_running_pair(directory, session, result):
+    """Record commands and completion before stopping the child processes."""
+    result["commands"] = session.commands
+    result["finished"] = build.utc_now()
+    build.write_json(directory / "status.json", result)
+
+
+def finish_pair(directory, session, result):
+    """Record child exit statuses after the caller's stack has stopped them."""
     result["teardown"] = {name: process.poll() for name, process in session.processes.items()}
     build.write_json(directory / "status.json", result)
-    return result
 
 
 def smoke(args, environment):
     """Run and retain separate main/main and branch/branch sessions."""
-    run = build.run_path(args.run_id)
     manifest = build.read_json(build.run_path(args.build_id) / "manifest.json")
     if manifest["status"] != "passed":
         raise ValueError("build did not pass: " + manifest["status"])
@@ -389,6 +418,12 @@ def smoke(args, environment):
                         "client_prefix": shlex.split(args.client_prefix)},
               "observer": "forward-only UDP loopback observer; no packet loss injection",
               "sessions": {}}
+    run_pairs(args, environment, status, run_pair)
+
+
+def run_pairs(args, environment, status, pair_runner):
+    """Compile the shared helper and run clean pairs sequentially with retained status."""
+    run = build.run_path(args.run_id)
     build.write_json(run / "status.json", status)
     try:
         compiler = [build.executable("c++"), "-std=c++11", "-O2", "-Wall", "-Wextra", "-Werror",
@@ -400,7 +435,7 @@ def smoke(args, environment):
             binary = build.binary_path(args.build_id, name)
             if not binary.is_file():
                 raise ValueError("missing executable: " + str(binary))
-            status["sessions"][name] = run_pair(name, binary, run / name, args, environment)
+            status["sessions"][name] = pair_runner(name, binary, run / name, args, environment)
             build.write_json(run / "status.json", status)
         status["status"] = "passed" if all(item["status"] == "passed"
                                            for item in status["sessions"].values()) else "failed"
@@ -410,7 +445,21 @@ def smoke(args, environment):
         status["finished"] = build.utc_now()
         build.write_json(run / "status.json", status)
     if status["status"] != "passed":
-        raise ValueError(f"smoke failed: {run / 'status.json'}")
+        raise ValueError(f"step {status['step']} failed: {run / 'status.json'}")
+
+
+def run_audio(args, action, script):
+    """Run a test action in an existing JACK setup or a private D-Bus/PipeWire session."""
+    build.run_path(args.run_id).mkdir(
+        parents=True, exist_ok=os.environ.get("JAMULUS_PACKET_LOSS_DBUS") == "1")
+    if not args.dummy_pipewire:
+        action(args, dict(os.environ))
+    elif os.environ.get("JAMULUS_PACKET_LOSS_DBUS") == "1":
+        build.start_dummy_pipewire(args, action, build.run_path(args.run_id) / "pipewire.log")
+    else:
+        command = [build.executable("dbus-run-session"), "--", sys.executable,
+                   str(script), *sys.argv[1:]]
+        subprocess.run(command, env=dict(os.environ, JAMULUS_PACKET_LOSS_DBUS="1"), check=True)
 
 
 def main():
@@ -427,16 +476,7 @@ def main():
     try:
         if args.timeout <= 0 or args.duration <= 0:
             raise ValueError("--timeout and --duration must be positive")
-        build.run_path(args.run_id).mkdir(
-            parents=True, exist_ok=os.environ.get("JAMULUS_PACKET_LOSS_DBUS") == "1")
-        if not args.dummy_pipewire:
-            smoke(args, dict(os.environ))
-        elif os.environ.get("JAMULUS_PACKET_LOSS_DBUS") == "1":
-            build.start_dummy_pipewire(args, smoke, build.run_path(args.run_id) / "pipewire.log")
-        else:
-            command = [build.executable("dbus-run-session"), "--", sys.executable,
-                       str(Path(__file__).resolve()), *sys.argv[1:]]
-            subprocess.run(command, env=dict(os.environ, JAMULUS_PACKET_LOSS_DBUS="1"), check=True)
+        run_audio(args, smoke, Path(__file__).resolve())
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
     return 0

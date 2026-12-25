@@ -8,8 +8,8 @@ Licensed under AGPL 3.0 or any later version. See COPYING for details.
 
 This directory is reserved for tooling and evidence to assess worst-case timing
 for raw-audio packet-loss interpolation on `packet-loss-interpolation`. This
-document is a plan; the injection and timing tools described below are
-not implemented here. Implement and verify **one numbered step per turn**,
+document is a plan; timing tools described below are not implemented here.
+Implement and verify **one numbered step per turn**,
 unless a step explicitly says it can be run in parallel. An agent should not
 start the next step after completing its assigned step.
 
@@ -82,6 +82,29 @@ for their origin and retained results.
   when passive capture is unavailable, a forward-only loopback relay is a
   viable unprivileged observation method, but it must not silently become a
   loss injector or be mistaken for a zero-overhead measurement.
+- The JACK helper's optional `--frames` capture can verify a client receive
+  loss without production instrumentation. It records frame index, monotonic
+  timestamp, stereo peaks and five stereo PCM sample positions: the callback
+  fills a bounded ring and the reader logs it outside the callback. The real
+  client's baseline fills a missing raw frame with silence; the branch may
+  instead interpolate or fade. Frame peaks are supporting evidence, not proof
+  of a single loss or of a recovery jump; the latter requires adjacent PCM
+  samples and an explicit metric.
+- The server echo is subject to fade-in gain; it is not necessarily identical
+  in amplitude to the client's input. When verifying a single client-to-server
+  loss against known input PCM, estimate the gain from nearby non-silent echo
+  frames and compare both silence and interpolation. The observed echo may
+  itself be dropped by a simultaneous server-to-client schedule: inspect it
+  before applying that second loss, not only in the forwarded packet list.
+- The [latest PR follow-up](https://github.com/jamulussoftware/jamulus/pull/4042#discussion_r5064225047)
+  reports recovery jumps, not a blocker for that PR. The reviewer measured
+  about 300 jumps in 19 seconds on Linux at 128 samples, using a sine tone,
+  no jitter and every 20th packet dropped; they report that fading the first
+  good frame in over 16 samples removed them and added no delay. These are
+  reported results, not independent verification here. The proposed
+  production fix belongs in a separate PR. See the
+  [recovery-jump investigation](#recovery-jump-follow-up-separate-pr) for
+  how to reproduce and evaluate it without conflating it with timing.
 
 ## Goal and acceptance criteria
 
@@ -107,7 +130,7 @@ platform checks, not prerequisites for the initial Linux implementation.
 | --- | --- | --- | --- |
 | 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. | ✅ |
 | 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ |
-| 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | &nbsp; |
+| 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | ✅ |
 | 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | &nbsp; |
 | 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | &nbsp; |
 | 6. Add the matrix runner and evidence format | Add tooling to select and run one pair, direction and scenario and to collect its outputs. | One clean scenario can be run by a documented command and produces the evidence files defined below, with a clear pass/fail and teardown. A full matrix run is not required yet. | &nbsp; |
@@ -116,6 +139,11 @@ platform checks, not prerequisites for the initial Linux implementation.
 | 9. Run scaling and stress cases | Run 2, 10 and near 150 clients; include server thread and frame-size modes. | The workload results and any failures are retained; `main`/`main` versus `branch`/`branch` is sufficient at full load. | &nbsp; |
 | 10. Run optional controls and report | Run the separate random 2% loss test, mixed raw/Opus control and real-device/platform checks where available; summarise all evidence. | The report distinguishes measured results from unavailable controls and explains any overruns without attributing them to interpolation without evidence. | &nbsp; |
 | 11. Automate revision history | Add automatic history updates to build/run and rebase tooling. This can follow step 1 independently; it is not required to implement that step. | A test verifies that a build attempt (including failure) and a successful rebase append the correct IDs without replacing older rows. Until then, update the table manually. | &nbsp; |
+
+The recovery-jump investigation below is a separate follow-up to
+[PR #4042](https://github.com/jamulussoftware/jamulus/pull/4042), not a new
+numbered step or a blocker for this PR. It can inform the timing scenarios,
+but does not replace their acceptance criteria.
 
 If a prerequisite is missing, implement or rerun only the failing step and
 report the blocker; do not silently skip it. For a separate agent turn, select
@@ -172,6 +200,9 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Step 1 clean build resumed with `-j2` | 2026-12-21T20:06:56Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step1-20261221` |
 | Step 1 tooling committed; no new executable build | 2026-12-21T20:38:28Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `a57ed86782e45fd64af3adf60e7c797e12474d59` | `bd8d053231096383f45b8700c796b5cc534de0b3` | — |
 | Step 2 connected smoke; reused pinned step 1 executables | 2026-12-21T20:56:15Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step2-20261221-final` |
+| Step 3 partial injector verification; reused pinned step 1 executables | 2026-12-24 | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step3-20261224-c2s` (application revisions); checkout `f9e96a9a0407ade6d91650075346493c4391eae2` changed only test tooling |
+| Branch rebased onto local `main`; Step 3 working changes stashed and restored | 2026-12-25T09:47:39Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `48ee1f7eb0f9c5f834dc7798778e0690266eb0d7` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` (rebase base) |
+| Step 3 completion verification; reused pinned step 1 executables | 2026-12-27T12:27:29Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step3-20261227-final-both`; single runs `step3-20261227-fixed-single-c2s-retry` and `step3-20261227-final-single-s2c` (application revisions; no new executable build) |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -433,12 +464,102 @@ directory exclusively. The runner now allows re-entry only under its D-Bus
 marker; the earlier empty directory is retained, and subsequent attempts
 used new run IDs.
 
+On 2026-12-27, a fresh no-loss retry reused the pinned step 1 executables:
+
+```sh
+python3 test/packet-loss-timing/smoke.py --build-id step1-20261221 --run-id step2-20261227-main-retry --dummy-pipewire
+```
+
+Both `main`/`main` and `branch`/`branch` passed; the runner always exercises
+both pairs. `main` observed 2,418 counter-bearing packets in each direction,
+no sequence gaps, and the same fitted tones (0.24997 / 0.19998). JACK captured
+2,433 callbacks at 64 samples; all three child processes exited 0. This
+confirms the original pinned `main` still passes Step 2, not a new build of
+the current `main` tip. Evidence:
+`build/packet-loss-timing/runs/step2-20261227-main-retry/status.json`.
+
 | Client | Server | Why |
 | --- | --- | --- |
 | `main` | `main` | Baseline |
 | `branch` | `branch` | Full change |
 | `main` | `branch` | Isolates the branch's server-side concealment |
 | `branch` | `main` | Isolates the branch's client-side concealment |
+
+### Step 3: deterministic UDP loss injector
+
+The [injector](loss.py) reuses the real client/server and JACK setup from step 2.
+It logs every datagram's action, direction, monotonic timestamp, schedule ID
+and sequence/observed order where applicable to `loss.jsonl`. CRC-validated
+control frames are always forwarded unchanged. It selects raw frames only after
+final negotiated properties and an explicit warm-up/arm boundary; each target
+sequence is dropped once per direction per run, including 255-to-0 wrap.
+Ranges are inclusive and may wrap (e.g. `252-3`); groups are separated by
+commas. The no-sequence default forwards counterless raw frames unchanged. The
+explicit `observed-order` mode is unit-tested but intentionally not available
+for real endpoint verification from the CLI: it has no sequence accuracy and
+requires a separate explicitly labelled legacy setup if end-to-end coverage
+is needed. Multi-frame packets expose all their counters and a selected frame
+drops the entire datagram; do not treat this as frame-level injection when
+the transport factor is greater than one. The logs and verification distinguish
+dropped datagrams from selected frames, including when several schedule groups
+share one datagram. The real endpoint runner negotiates factor 1; factor 2
+accounting is unit-tested.
+
+Verified commands and outputs:
+
+```sh
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+python3 test/packet-loss-timing/loss.py --build-id step1-20261221 --run-id step3-20261224-c2s --direction client_to_server --dummy-pipewire
+clang-format --dry-run --Werror test/packet-loss-timing/smoke_jack.cpp
+```
+
+The 18 Python tests passed (8 new injector tests); the C++ formatter passed.
+The real client-to-server run passed on `main` and `branch`: 16 selected
+losses per pair (252–255, 0–3, then 80–87), no drops in the reverse direction,
+and both directions forwarded control traffic. The baseline echo showed 8
+consecutive silent packets for each burst; the branch showed 6, because its
+concealment interpolates from the last and next buffered sample. All six child
+processes exited 0. Evidence: `build/packet-loss-timing/runs/step3-20261224-c2s/`
+(`status.json`, per-pair `status.json`, `loss.jsonl`, `packets.jsonl` and logs).
+Earlier pylint reported 9.99/10 for an unused import; it was removed. The
+first server-to-client attempt was interrupted, but the later
+`step3-20261224-s2c` run passed on both builds. The original combined run
+`step3-20261224-both` failed only on `main`: it examined the server echo after
+applying reverse loss and could not see its silent packets. That failed run
+is retained; it was not an expected production failure.
+
+```sh
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/smoke.py test/packet-loss-timing/loss.py test/packet-loss-timing/test_build.py test/packet-loss-timing/test_smoke.py test/packet-loss-timing/test_loss.py
+python3 test/packet-loss-timing/loss.py --build-id step1-20261221 --run-id step3-20261227-final-both --direction both --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id step1-20261221 --run-id step3-20261227-fixed-single-c2s-retry --direction client_to_server --schedule 42 --schedule-id single-42 --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id step1-20261221 --run-id step3-20261227-final-single-s2c --direction server_to_client --schedule 42 --schedule-id single-42 --dummy-pipewire
+```
+
+The CLI currently rejects `--mode observed-order` for real endpoint runs;
+unit tests explicitly exercise forwarding in default sequence mode when
+counterless raw audio arrives, and the observed-order fallback selects only
+counterless raw packets by their order. No timing probes were added.
+
+Completion evidence (2026-12-27): all 24 Python tests passed and pylint scored
+10/10; the C++ formatter passed. The final combined run dropped 16 packets in
+each direction on both builds, forwarded 22 client-to-server and 36
+server-to-client control packets on each, and all children exited 0. The
+server echo was observed before reverse loss; `main` showed 8 silent frames
+per burst and `branch` 6. The single runs separately dropped sequence 42 in
+each direction on both builds: `main` matched silence and `branch` matched
+non-silent interpolation, with the known ordinary frame distinguishable in
+each case. The receiver check records the sequence, matching mode, distance
+from loss/ordinary PCM, receiver timestamp and echo gain. The initial single
+client-to-server branch run `step3-20261227-fixed-single-c2s` failed because
+the echo was still fading; the retained retry accounts for that gain (about
+0.70) and passes. The JACK helper records five positions per stereo frame
+(0, 1, 16, 32 and 63 at 64 samples); these are not the adjacent samples
+needed for the separate recovery-jump investigation. Runs extend observation
+120 ms after the last selected drop when the requested duration is shorter.
+Evidence for each run is under `build/packet-loss-timing/runs/<run-id>/`.
+The earlier local Step 3 commit `506cabf7` (`3: work in progress`) was not
+present on the PR head checked that day, `48ee1f7e`; the fixes above are
+working-tree changes to that commit.
 
 Run the four pairs in this order of stages:
 
@@ -513,6 +634,44 @@ Cover these cases for 64- and 128-sample raw frames, mono and stereo:
 Use a fixed jitter-buffer size for comparable runs. Test automatic resizing
 separately: it can allocate and copy, so report it separately from steady-state
 concealment. Include a mixed raw/Opus workload as a control.
+
+### Recovery-jump follow-up (separate PR)
+
+The [reviewer’s follow-up](https://github.com/jamulussoftware/jamulus/pull/4042#discussion_r5064225047)
+is not a blocker for PR #4042. It reports a jump when the next raw frame had
+not arrived in time for the lost frame’s look-ahead. In
+[channel.cpp](../../src/channel.cpp#L661), the lost frame then interpolates
+towards zero, but the first recovered frame is copied unchanged. The
+[existing QtTest](../tst_rawaudio.cpp#L138) checks copying and concealment
+but does not assert the recovery boundary. The earlier
+[review discussion](https://github.com/jamulussoftware/jamulus/pull/4042#discussion_r5006233757)
+explicitly left this limitation and cross-fading outside the original PR.
+
+The current [injector](loss.py#L54) selects each target sequence only once
+per direction per run, so it cannot reproduce “every 20th packet” repeatedly
+across 8-bit wrap. The [smoke runner](smoke.py#L217) and its client settings
+currently select 64 samples; the [JACK helper](smoke_jack.cpp#L28) captures
+frame peaks, not adjacent PCM samples. To investigate independently:
+
+- Add a periodic loss schedule with a defined phase and explicit direction;
+  it must continue across sequence wrap and record the actual selected packets.
+- Provide a 128-sample raw stereo configuration and verify the negotiated
+  frame size. Run on Linux with a real client, a sine tone, no jitter and
+  every 20th packet dropped, retaining commands, revision IDs and evidence.
+- Capture adjacent PCM samples across the loss/recovery boundary; define the
+  jump metric and threshold before counting. Frame peaks or RMS alone cannot
+  identify discontinuities. Report no-loss controls and compare next-frame
+  buffered versus unavailable; include recovery after a single loss, bursts
+  and sustained loss. Cover 64 and 128 samples, mono and stereo.
+- Keep the reported 19-second reproduction separate from the longer timing
+  runs. The reviewer reports about 300 jumps and says a 16-sample fade-in of
+  the first good frame removed them without adding delay; independently
+  reproduce before treating 16 samples as a requirement.
+- The proposed production follow-up should preserve ordinary packets and
+  look-ahead interpolation, test reset/connection behaviour and assert that
+  no delay is added. Keep it in its own PR; it is not Step 3 and does not
+  replace the timing tests. Step 4’s comparable boundary remains `GetData()`
+  plus receive-side processing on both versions.
 
 Use these server workloads in increasing order:
 
@@ -650,3 +809,13 @@ build/packet-loss-timing/
 The implementation should add build/run tooling and timing tests alongside
 this document, and record reproducible commands and evidence when it runs.
 This plan does not claim that any timing measurements have yet been made.
+
+### Other outstanding PR review finding
+
+The [nftables IPv4 validator](../nft/nft_jamulus_loss#L243) still checks
+network and broadcast addresses only when the final octet is `0` or `255`.
+It misses boundaries such as `.127` and `.128` in `/25` networks. Check
+connected prefixes directly while preserving valid hosts and the `/31` and
+`/32` exceptions. The other two inline findings checked on 2026-12-27 were
+already addressed: the integration-test namespace guard requires a distinct
+namespace, and bare `delete` validates ownership before removing the table.

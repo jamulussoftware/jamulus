@@ -1027,7 +1027,7 @@ void CClient::OnClientIDReceived ( int iServerChanID )
     // make sure we got a real channel (should never occur)
     if ( iChanID == INVALID_INDEX )
     {
-        Stop(); // stops audio and channel, sets CS_DISCONNECTED
+        SetConnectionState ( CS_DISCONNECTED );
         emit ConnectingFailed ( tr ( "Unexpected client ID." ) );
         return;
     }

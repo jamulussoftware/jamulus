@@ -1173,7 +1173,9 @@ void CClient::Disconnect()
 ///       Use to set CClientDlg to show being connected
 /// @emit ConnectingFailed (error) if an error occurred
 ///       Use to display error message in CClientDlg
-/// @param strServerAddress - the server address to connect to
+/// @param strServerAddress - the server address to connect to, optionally
+///        preceded by "directory,": that directory is then asked to hole-punch
+///        this one server for us (see RequestHolePunch())
 /// @param strServerName - the human readable server name passed to Connecting()
 void CClient::Connect ( const QString& strServerAddress, const QString& strServerName )
 {
@@ -1181,14 +1183,25 @@ void CClient::Connect ( const QString& strServerAddress, const QString& strServe
     // different server while connected behaves as a reconnect
     Disconnect();
 
+    QString strServer = strServerAddress;
+    strHolePunchDirectory.clear();
+
+    const int iComma = strServerAddress.indexOf ( ',' );
+
+    if ( iComma >= 0 )
+    {
+        strHolePunchDirectory = strServerAddress.left ( iComma ).trimmed();
+        strServer             = strServerAddress.mid ( iComma + 1 ).trimmed();
+    }
+
     // note that we are resolving the address
     SetConnectionState ( CS_RESOLVING );
-    emit Resolving ( strServerAddress );
+    emit Resolving ( strServer );
 
     const int seq = iResolverSeq; // for capturing the current request
 
     if ( NetworkUtil::ResolveAddress (
-             strServerAddress,
+             strServer,
              bIPv6Available,
              this,
              [this, seq] ( const QHostInfo& info, quint16 port ) {
@@ -1235,13 +1248,84 @@ void CClient::OnHostResolved ( const QHostInfo& info, quint16 port )
             {
                 Stop(); // sets the connection state to CS_DISCONNECTED
                 emit ConnectingFailed ( generr.GetErrorText() );
+                return;
             }
+            RequestHolePunch ( HostAddress );
             return;
         }
     }
 
     SetConnectionState ( CS_DISCONNECTED ); // no longer CS_RESOLVING
     emit ConnectingFailed ( tr ( "Hostname returned no usable addresses" ) );
+}
+
+/// @method
+/// @brief If Connect() was given "directory,server", asks that directory to make
+///        the server send us an empty message, which opens the server's firewall
+///        or NAT for us. Only that server learns our address and no server list is
+///        sent. A directory that predates this ignores the server address and
+///        answers as to a server list request (every registered server is asked).
+///        Audio is already flowing, so the connection completes as soon as the
+///        server's empty message has passed its firewall.
+/// @param ServerAddr - the resolved address of the server being connected to
+void CClient::RequestHolePunch ( const CHostAddress& ServerAddr )
+{
+    if ( strHolePunchDirectory.isEmpty() )
+    {
+        return;
+    }
+
+    // the directory-to-server message carries an IPv4 address only
+    if ( ServerAddr.InetAddr.protocol() != QAbstractSocket::IPv4Protocol )
+    {
+        qWarning() << "No hole punch requested: the server address is not IPv4";
+        return;
+    }
+
+    const int seq = iResolverSeq; // for capturing the current request
+
+    if ( !NetworkUtil::ResolveAddress (
+             strHolePunchDirectory,
+             false, // IPv4 only
+             this,
+             [this, seq, ServerAddr] ( const QHostInfo& info, quint16 port ) {
+                 if ( seq != iResolverSeq || info.error() != QHostInfo::NoError )
+                 {
+                     return;
+                 }
+
+                 for ( const QHostAddress& addr : info.addresses() )
+                 {
+                     if ( addr.protocol() == QAbstractSocket::IPv4Protocol )
+                     {
+                         SendHolePunchRequest ( CHostAddress ( addr, port ), ServerAddr, seq, 3 );
+                         return;
+                     }
+                 }
+             },
+             true,    // allow hostname resolution
+             true ) ) // allow SRV resolution
+    {
+        qWarning() << "No hole punch requested: invalid directory address" << strHolePunchDirectory;
+    }
+}
+
+/// @method
+/// @brief Sends the hole punch request, and repeats it one second later while
+///        not yet connected, at most iTriesLeft times in all (a lost UDP datagram
+///        must not leave the connection hanging)
+void CClient::SendHolePunchRequest ( const CHostAddress& DirectoryAddr, const CHostAddress& ServerAddr, const int iSeq, const int iTriesLeft )
+{
+    if ( iSeq != iResolverSeq || iTriesLeft <= 0 || Channel.IsConnected() )
+    {
+        return;
+    }
+
+    ConnLessProtocol.CreateCLReqHolePunchMes ( DirectoryAddr, ServerAddr );
+
+    QTimer::singleShot ( 1000, this, [this, DirectoryAddr, ServerAddr, iSeq, iTriesLeft]() {
+        SendHolePunchRequest ( DirectoryAddr, ServerAddr, iSeq, iTriesLeft - 1 );
+    } );
 }
 
 /// @method

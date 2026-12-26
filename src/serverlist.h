@@ -194,6 +194,7 @@ public:
     void Append ( const CHostAddress& InetAddr, const CHostAddress& LInetAddr, const CServerCoreInfo& ServerInfo, const QString strVersion = "" );
     void Remove ( const CHostAddress& InetAddr );
     void RetrieveAll ( const CHostAddress& InetAddr );
+    void HolePunch ( const CHostAddress& InetAddr, const CHostAddress& TargetInetAddr );
 
     void StoreRegistrationResult ( ESvrRegResult eStatus );
 
@@ -205,6 +206,8 @@ protected:
     void Unregister();
     void Register();
     void SetRegistered ( bool bIsRegister );
+
+    CHostAddress ClientPublicAddr ( const CHostAddress& InetAddr );
 
     int  IndexOf ( const CHostAddress& haSearchTerm );
     bool Load();

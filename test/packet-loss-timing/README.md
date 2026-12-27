@@ -11,6 +11,7 @@ for raw-audio packet-loss interpolation on `packet-loss-interpolation`. It
 contains build, smoke, loss and channel-level timing tooling plus the shared
 Step 5 probe implementation. Step 5 production boundaries and calibration
 are implemented and have passed. The matrix runner is not implemented.
+Step 6 is broken down [below](#step-6-matrix-runner-and-evidence-format).
 Implement and verify **one numbered step per turn**,
 unless a step explicitly says it can be run in parallel. An agent should not
 start the next step after completing its assigned step.
@@ -54,6 +55,7 @@ step-specific. The examples below come from the
 [Step 3 injector verification](#step-3-deterministic-udp-loss-injector),
 [Step 4 channel timing](#step-4-channel-level-timing-tests-complete) and
 [Step 5 probe/build hand-off](#points-12-implementation-and-hand-off-2026-12-27).
+Step 6 adds the matrix-specific limitations and interface below.
 
 - Verify negotiation and signal separately from process startup. The first
   transport announcement can still describe raw PCM without a counter
@@ -141,6 +143,26 @@ step-specific. The examples below come from the
   its parent process to allow reuse. The D-Bus child is allowed to reuse it
   as before; unmarked direct runs still reject an existing directory. Use a
   fresh ID for a retry, and retain failed evidence before deleting it.
+- The smoke and loss entry points currently launch only `main`/`main` and
+  `branch`/`branch`, using a single binary per session. Mixed pairs need
+  separate client and server binary selection, commands and versions; do not
+  run two same-revision sessions to simulate a mixed pair. The pinned clean
+  build manifest records paths from its original checkout; resolve binaries
+  from the current checkout's output root and record the paths actually run.
+- Clean external JACK helper starts measure intervals, not Jamulus client
+  callback duration, server callback duration or server timer cadence.
+  Keep unavailable durations and acceptance explicitly separate from observed
+  intervals; a clean run cannot produce those callback percentiles from the
+  Step 5 instrumented recorder. The server's `-F` setting is independent of
+  client transport frame size.
+- The existing injector selects each configured sequence once per direction
+  per run; it is not a periodic loss schedule. Its group verifier currently
+  checks only the first frame of a group shorter than four and expects four
+  silent frames for longer groups. Do not report that as per-frame receiver
+  verification or assume it passes for a short branch burst: the branch can
+  interpolate where the baseline is silent. The separate recovery-jump
+  investigation needs a periodic schedule, not a reuse of this one-shot
+  schedule.
 - An isolated instrumentation overlay can be reproducible without modifying
   the pinned `Jamulus.pro`: Step 5 uses an untracked root qmake wrapper
   that includes the revision's unchanged project and conditionally adds the
@@ -199,8 +221,8 @@ platform checks, not prerequisites for the initial Linux implementation.
 | 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | ✅ |
 | 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | ✅ |
 | 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them, without implementing the matrix runner or running a full matrix. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | ✅ |
-| 6. Add the matrix runner and evidence format | Add tooling to select and run one pair, direction and scenario and to collect its outputs. | One clean scenario can be run by a documented command and produces the evidence files defined below, with a clear pass/fail and teardown. A full matrix run is not required yet. | &nbsp; |
-| 7. Run the clean matrix | Run all four pairs with no loss, then deterministic loss in each direction and both directions. | All required combinations have results or explicit failures; repeat runs, logs and loss verification are retained. No instrumentation is used for acceptance. | &nbsp; |
+| 6. Add the matrix runner and evidence format | Add tooling to select and run one pair, direction and scenario and to collect its outputs; see the [Step 6 hand-off](#step-6-matrix-runner-and-evidence-format). | One clean scenario can be run by a documented command and produces the evidence files defined below, with a clear pass/fail and teardown. A full matrix run is not required yet. | &nbsp; |
+| 7. Run the clean matrix | Run all four pairs with no loss, then deterministic loss in each direction and both directions; cover 64/128 samples and mono/stereo, and repeat scenarios. | All required combinations have results or explicit failures; repeat runs, logs and loss verification are retained. No instrumentation is used for acceptance. | &nbsp; |
 | 8. Run the instrumented matrix | Repeat the same matrix with the matching instrumented builds, using the same schedules and settings. | Diagnostic results are recorded and compared with step 7; differences attributable to probes are identified or marked unresolved. | &nbsp; |
 | 9. Run scaling and stress cases | Run 2, 10 and near 150 clients; include server thread and frame-size modes. | The workload results and any failures are retained; `main`/`main` versus `branch`/`branch` is sufficient at full load. | &nbsp; |
 | 10. Run optional controls and report | Run the separate random 2% loss test, mixed raw/Opus control and real-device/platform checks where available; summarise all evidence. | The report distinguishes measured results from unavailable controls and explains any overruns without attributing them to interpolation without evidence. | &nbsp; |
@@ -284,6 +306,7 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Step 5 production-overlay build attempt; Qt keyword conflict | 2026-12-27 | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-boundaries-20261227`; baseline failed; branch not reached |
 | Step 5 production-overlay build retry; pinned revisions | 2026-12-27 | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-boundaries2-20261227`; both built and passed startup |
 | Step 5 final instrumented build; pinned application revisions | 2026-12-27T15:29:51Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-final-20261227`; tooling checkout `496b204afb7208d464971295dbec0bd50579eca8` plus uncommitted Step 5 changes |
+| Step 5 tooling committed; Step 6 plan clarified (no build) | 2026-12-27T17:38:47Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `b79c9e0e3293d794f2c60959f86f13d4c7a6825c` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | Working checkout `b79c9e0e3293d794f2c60959f86f13d4c7a6825c` plus uncommitted plan; no new build |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -1356,6 +1379,174 @@ describes only the original points 1/2 build):
 | `test/packet-loss-timing/probe.cpp` | `f57df66b59a3a910c644589323a8e7a92e69f3f3535c9f0c7911488e50d44ccc` |
 | `test/packet-loss-timing/production.py` | `a2a4da8776ec7e5125d680588f33eb748a3130c897b5841a83958b93bc8c986f` |
 
+### Step 6: matrix runner and evidence format
+
+Implement only Step 6 in this turn. The output is a reusable one-scenario
+runner and one verified clean run, not the full matrix, a timing conclusion
+or a Step 5 rerun. The suggested interface and commands below are not yet
+implemented; `matrix.py` and `test_matrix.py` do not exist yet. The order
+of the work is:
+
+1. **Select and start one pair.** Add `matrix.py`, reusing
+   [build.py](build.py), [smoke.py](smoke.py), [loss.py](loss.py) and
+   [calibration.py](calibration.py) where applicable. Use the pinned clean
+   `--build-id step1-20261221` for the verification below, not a new
+   application build. Provide `--pair main-main|branch-branch|main-branch|branch-main`,
+   where the first name is the client and the second the server; `main-branch`
+   and `branch-main` must launch distinct binaries, not just relabel a
+   same-revision run. Keep the existing smoke and loss entry points and their
+   default same-revision runs working. Resolve both paths from the build ID
+   and record the selected commands, actual paths and application versions in
+   the manifest. Expose `--direction client_to_server|server_to_client|both|none`;
+   `none` is valid only for `no-loss`, and loss scenarios require a direction
+   other than `none`. The direction names are from the existing injector.
+   Use one headless server and one real JACK client for Step 6; no multi-client
+   workload or concurrent scenarios. Retain the private PipeWire/D-Bus and
+   teardown patterns from smoke; do not use the Step 5 shell wrapper unless
+   adapting and testing its run-directory ownership.
+
+2. **Select the scenario and transport.** Add `--scenario no-loss|single|alternating|burst-2|burst-3|burst-5|sustained|wrap`
+   and optionally `--schedule` for a custom fixed schedule. Define and
+   retain the exact groups: `single` = `42`; `alternating` =
+   `40,42,44,46,48,50`; `burst-2` = `60-61`; `burst-3` = `70-72`;
+   `burst-5` = `90-94`; `sustained` = `100-111` (12 frames);
+   `wrap` = `252-3,80-87`. Use distinct 8-bit groups for single targets;
+   `--schedule` can replace the preset, but a custom schedule must not
+   silently replace the named preset in the evidence. These are fixed
+   one-shot selections, not periodic loss. Reject overlap and invalid
+   values via the existing parser. A loss scenario can be run in either
+   direction or both; apply the same schedule independently in each.
+   No loss must still forward and log control and audio, without requiring
+   selected drops or a receiver-loss match.
+
+   Provide `--frame-samples 64|128` and `--channels 1|2`, defaulting to
+   64/stereo; `--server-frame-samples 64|128` defaults to the client frame
+   size and controls `-F` (64 only). Provide `--jitter-frames` default `10`
+   with auto-sizing disabled, and `--server-threads` for future use.
+   Derive the client INI and `pw-jack -p <samples>` default from the selected
+   frame size; an explicit `--client-prefix` must not be silently changed.
+   The smoke setup currently hard-codes 64/stereo; generalise its INI,
+   raw checks and signal checks, preserving its defaults and existing tests.
+   The JACK helper already registers stereo ports; for mono, validate the
+   channel that Jamulus actually transmits/receives, not a second channel
+   that does not exist in raw packets. The transport is raw only when its
+   advertised payload matches `samples × channels × 2 + counter`; verify
+   that the helper's measured JACK buffer, negotiated samples/channels and
+   48 kHz agree. Keep 64/stereo as the one required real Step 6 run; use
+   focused tests for the other selectors and leave real 128/mono coverage
+   to Step 7, explicitly unverified until then. Reordering, delay, jitter
+   availability and legacy observed-order selection remain separate cases;
+   do not relabel a fixed drop as a reorder or delay.
+
+3. **Retain evidence in the matrix layout.** Use the exact top-level files
+   defined [below](#evidence-layout-and-minimum-fields). The existing helpers
+   have their own layouts and hard-coded per-pair names; adapt their hooks
+   or route their outputs rather than assuming they already provide the
+   matrix files. A single invocation selects one pair and owns a fresh
+   `run-id`; no implicit whole-matrix loop. Keep raw process logs under
+   `logs/` (including `client.log`, `server.log`, `jack.log` and
+   `pipewire.log` when private); keep `packets.jsonl` there as supporting
+   negotiation/PCM evidence. Add a loss-log hook if needed so Step 3's
+   verified events are retained at the top-level `loss.jsonl`, including
+   no-loss forwarding. For no loss, an empty schedule must still produce
+   explicit no-selection and control-forwarding evidence; never imply that
+   an empty file means no loss was observed. For loss, retain selected
+   sequences, actions, arm time, wrap, the verification summary and control
+   forwarding, as well as selected PCM/receiver evidence for a single loss.
+   The existing injector's `single_verification()` can verify silence for
+   baseline and interpolation for branch. For short bursts, it currently
+   verifies only the first target; for longer bursts it expects silence
+   without accounting for branch interpolation. Do not reuse those checks
+   unchanged as proof of each target: if exposing these presets, verify
+   each target where possible and label any incomplete receiver check
+   explicitly; do not let a group-level heuristic produce a false failure
+   for branch interpolation or a false success for an unverified frame.
+   `status.json` must distinguish operational pass from receiver or timing
+   evidence that was unavailable; failed attempts retain their logs and
+   teardown, and never overwrite an existing run ID.
+
+4. **Collect clean timing and resources without overstating them.** For clean
+   runs capture the external JACK helper frame starts and use their adjacent
+   intervals as `jack-callback-external`; it is not a clean Jamulus callback
+   duration. Emit one `timing.jsonl` record per external frame, including
+   the first with a null interval; retain all measured intervals and gaps.
+   Its duration and duration-overrun fields are `null` for clean runs, not
+   zero, and its source is `external-jack-helper`. Do not invent clean
+   server timer cadence or server/client application callback durations.
+   Keep callback and interval overruns distinct; explicitly record
+   `whole_callback_acceptance` as `not_measured` for Step 6's clean run.
+   The `status.json` summary must identify those limits, and a clean timing
+   file must not silently become a copy of an instrumented one.
+
+   Provide an explicit `--instrumented` selector for the Step 8 hand-off,
+   reusing the Step 5 mode/endpoint paths and `calibration.timing()` if
+   useful. It must select the matching build's `main-instrumented` and
+   `branch-instrumented`, preserve endpoint timing/status separately under
+   `logs/`, and combine rows in `timing.jsonl` with distinct sources.
+   Validate selector/formatting with focused tests; do not run an
+   instrumented scenario in Step 6. The Step 5 probe is opt-in and defaults
+   to disabled; never mix an instrumented and clean binary in a pair.
+   Clean acceptance remains the later Step 7 concern; if clean
+   whole-callback duration cannot be observed externally, report that as
+   unavailable rather than treating external intervals as proof.
+
+   Sample resources outside callbacks, at a fixed 1-second default interval
+   (configurable), from Linux `/proc` without adding a dependency. Keep
+   per-process samples for the selected client and server (and JACK helper
+   if practical) separate from host samples; capture their PIDs, roles,
+   CPU utilisation and basis, RSS and, where available, peak RSS and major
+   faults. Capture host CPU utilisation, available RAM and swap activity;
+   record CPU model, logical/physical cores, affinity and container limits
+   when available in the manifest. Sample at least once during the measured
+   window and retain the sample interval and process/host peak/average
+   summaries; unavailable fields must be `null` and noted, not fabricated.
+   Separate warm-up from measured samples in status or with explicit time
+   boundaries, and preserve child exit codes and failures in teardown.
+
+5. **Verify and hand off.** Add `test_matrix.py` for pair selection and
+   distinct binaries/commands, loss direction and schedule selection,
+   no-loss forwarding and evidence, frame/channel/INI selection, deadline
+   calculation, clean timing's unavailable durations and first interval,
+   receiver verification for a burst (including branch interpolation),
+   resource fields and incomplete/failed teardown/status. Add a focused
+   test that reads the format and checks a short real run's files, or
+   independently verify those files with a documented command; no test
+   should assert that an instrumented callback duration is clean. Run the
+   following commands from the repository root, substituting a fresh run ID
+   on retries. The first two are a single real clean loss run (one pair)
+   and an independent evidence check; `--summarise-existing` must not
+   rerun the workload and must fail if evidence is missing or invalid. The
+   remaining commands are validation; include any other Python files changed
+   in the pylint invocation:
+
+   ```sh
+   python3 test/packet-loss-timing/matrix.py --build-id step1-20261221 --run-id step6-single-20261227 --pair main-main --scenario single --direction client_to_server --warmup 2 --duration 4 --dummy-pipewire
+   python3 test/packet-loss-timing/matrix.py --run-id step6-single-20261227 --summarise-existing
+   python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+   pylint test/packet-loss-timing/build.py test/packet-loss-timing/smoke.py test/packet-loss-timing/loss.py test/packet-loss-timing/calibration.py test/packet-loss-timing/matrix.py test/packet-loss-timing/test_matrix.py
+   clang-format --dry-run --Werror test/packet-loss-timing/smoke_jack.cpp
+   git diff --check
+   ```
+
+   The real run must produce all five top-level files and `logs/`, verify
+   raw 64/stereo and a non-silent signal, verify that sequence 42 reaches the receiver
+   as loss (silence for `main`), verify controls were forwarded and record
+   each child exit/teardown. The clean timing file must contain external
+   intervals and explicitly unavailable durations; resource sampling must
+   contain at least one measured process and host sample. The operational
+   status must be `passed` for that run, separately from whole-endpoint
+   acceptance, which remains unmeasured. A fresh no-loss run is optional
+   (not a second required Step 6 run); if performed, use a separate run ID
+   and `--scenario no-loss --direction none`. Retain failed attempts and
+   commands rather than deleting evidence to reuse an ID. The run is short
+   evidence for the runner, not the 60-second repeated Step 7 matrix.
+
+   Record the actual commands, revision IDs (including tooling checkout),
+   run ID, paths, pass/fail, teardown, test and lint results, and any
+   remaining limitations here before handing off. Mark Step 6 complete only
+   when its single real run and evidence checks pass; then stop, without
+   starting Step 7 or adding the unrelated nftables fix.
+
 ## C. Deterministic loss and timing cases
 
 Extend the existing [QtTest harness](../tst_rawaudio.cpp) for exact
@@ -1549,6 +1740,12 @@ layout below is for the matrix runner, not a requirement to rename step 1's
 files. Step 4 instead writes `test.log`, `build.log` and one
 `rawaudio-timing-<case>-<samples>-<channels>.jsonl` per QtTest data row under
 `runs/<run-id>/{main,branch}/`; it has no matrix manifest or loss log.
+Step 6 selects exactly one pair per run ID. The following paths are at the
+run root, not in a pair subdirectory; preserve any helper-native files under
+`logs/`. Create all five top-level files and `logs/` even on a failed run
+if the run directory can be created; empty files must be explained in `status.json`.
+Use a manifest `status` and `finished` timestamp even on failures, and
+preserve failed attempts under their own run IDs.
 
 ```text
 build/packet-loss-timing/
@@ -1556,33 +1753,66 @@ build/packet-loss-timing/
   runs/<run-id>/
     manifest.json             # commits, commands, configuration, environment
     loss.jsonl                # direction, sequence/order, action, timestamps
-    timing.jsonl              # one record per probe or callback sample
+    timing.jsonl              # normalised external or instrumented samples
     resources.jsonl           # external CPU/RAM/host samples
     status.json               # pass/fail, errors and teardown status
-    logs/                     # client/server/driver logs and diagnostics
+    logs/                     # native logs, packet capture and probe outputs
+      client.log
+      server.log
+      jack.log
+      pipewire.log            # when using the private driver
+      packets.jsonl           # negotiation and supporting PCM observations
+      client-timing.jsonl     # optional native Step 5 probe output
+      client-timing.jsonl.status.json
+      server-timing.jsonl     # optional native Step 5 probe output
+      server-timing.jsonl.status.json
 ```
 
 - `manifest.json`: run ID, step and scenario, UTC start/end, `main`, branch
-  and merge-base IDs, executable paths and build IDs, command lines, client
-  and server versions, platform/toolchain/audio backend, frame sizes,
-  channels, jitter settings, client count, thread mode and CPU affinity.
+  and merge-base IDs, executable paths and build IDs, command lines, tooling
+  checkout revision, client and server versions, platform/toolchain/audio
+  backend, frame sizes (client and server separately), channels, jitter
+  settings, client count, thread mode and CPU affinity. Include clean versus
+  instrumented mode, the selected pair and direction, schedule ID and groups,
+  warm-up/measured boundaries and actual settings. Record unavailable host
+  fields explicitly rather than guessing; retain process PIDs in resource
+  records and teardown.
 - `loss.jsonl`: timestamp, direction, client ID, sequence or observed order,
   action (drop/forward), and schedule ID; record wrap and no-sequence mode
-  explicitly. Include a verification summary showing selected losses reached
-  the receiver path and control traffic was forwarded.
-- `timing.jsonl`: timestamp, endpoint and probe/callback name, duration in
-  nanoseconds, cycle deadline, start-to-start interval where applicable,
-  overrun flag, and optional lock/contention or loss-scenario label. Define
-  whether a sample is a duration or interval; retain all callbacks for
-  acceptance and record the sample count.
+  explicitly. Include an arm record for loss, or an explicit no-selection
+  record for no loss; include a verification summary (or a separate
+  `loss_verification` object in `status.json`) showing whether selected
+  losses reached the receiver path and control traffic was forwarded. Do not
+  claim receiver verification for no loss or for unverified targets.
+- `timing.jsonl`: timestamp, endpoint, probe/callback name, source,
+  sample kind, duration in nanoseconds, cycle deadline, start-to-start
+  interval where applicable, and separate `overrun` and `interval_overrun`
+  flags; retain optional lock/contention or loss-scenario labels. For clean
+  external helper intervals use `endpoint=client`,
+  `probe=jack-callback-external`, `source=external-jack-helper`,
+  `sample_kind=interval`, `duration_ns=null`, `overrun=null`, and null
+  interval/interval-overrun for the first frame; `interval_overrun` compares
+  the measured interval with the deadline. Do not treat a null as zero or
+  claim clean callback duration. For instrumented native rows retain the
+  endpoint and probe name, `source=production-probe`, durations and separate
+  intervals; do not add nested JACK/application spans together. Retain
+  every whole callback for instrumented acceptance and record recorder
+  completeness, dropped samples and expected/observed counts. The external
+  helper's start count is not a production callback count.
 - `resources.jsonl`: timestamp, process/host, CPU utilisation and its basis
   (per-core or host-normalised), RSS, peak RSS where available, major page
   faults where available, host available RAM and swap activity, and the
-  sampling interval.
-- `status.json`: expected versus observed scenario counts, summary statistics
-  (p99, p99.9, maximum and overruns), failures, unavailable checks and
-  teardown status. Preserve failed attempts and logs; never present a partial
-  run as a completed matrix.
+  sampling interval. Identify process role and PID separately from `host`;
+  state the CPU percentage basis and use null plus an explicit limitation
+  for unavailable fields.
+- `status.json`: selected pair, scenario and direction; expected versus
+  observed scenario counts; timing source and `whole_callback_acceptance`
+  (`not_measured` for Step 6 clean runs); summary statistics (sample count,
+  p99, p99.9, maximum and overruns for each available measurement);
+  loss verification, resource summaries, failures, unavailable checks and
+  teardown status for each process. An operational pass is distinct from
+  every-frame acceptance. Preserve failed attempts and logs; never present a
+  partial run as a completed matrix.
 
 The implementation should add build/run tooling and timing tests alongside
 this document, and record reproducible commands and evidence when it runs.

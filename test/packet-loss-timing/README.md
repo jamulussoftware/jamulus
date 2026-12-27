@@ -9,7 +9,8 @@ Licensed under AGPL 3.0 or any later version. See COPYING for details.
 This directory is reserved for tooling and evidence to assess worst-case timing
 for raw-audio packet-loss interpolation on `packet-loss-interpolation`. It
 contains build, smoke, loss and channel-level timing tooling; the executable
-timing tools described below are not implemented here.
+timing tools described below are not implemented here. Step 5 is the next
+unstarted step; it is separate from the completed channel-level QtTest.
 Implement and verify **one numbered step per turn**,
 unless a step explicitly says it can be run in parallel. An agent should not
 start the next step after completing its assigned step.
@@ -121,6 +122,10 @@ step-specific. The examples below come from the
   overwrites its previous contents. Use a fresh run ID or copy both before a
   retry. The initial reorder failure retained only an excerpt, not the full
   log; the final run is retained separately from that excerpt.
+- Step 4's timing fixtures and Step 5's executable probes are not
+  interchangeable. The former compare `GetData()` plus receive-side
+  processing and are not whole-callback acceptance evidence; the latter must
+  retain every callback and calibrate their own overhead.
 - The [latest PR follow-up](https://github.com/jamulussoftware/jamulus/pull/4042#discussion_r5064225047)
   reports recovery jumps, not a blocker for that PR. The reviewer measured
   about 300 jumps in 19 seconds on Linux at 128 samples, using a sine tone,
@@ -157,7 +162,7 @@ platform checks, not prerequisites for the initial Linux implementation.
 | 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ |
 | 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | ✅ |
 | 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | ✅ |
-| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | &nbsp; |
+| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them, without implementing the matrix runner or running a full matrix. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | &nbsp; |
 | 6. Add the matrix runner and evidence format | Add tooling to select and run one pair, direction and scenario and to collect its outputs. | One clean scenario can be run by a documented command and produces the evidence files defined below, with a clear pass/fail and teardown. A full matrix run is not required yet. | &nbsp; |
 | 7. Run the clean matrix | Run all four pairs with no loss, then deterministic loss in each direction and both directions. | All required combinations have results or explicit failures; repeat runs, logs and loss verification are retained. No instrumentation is used for acceptance. | &nbsp; |
 | 8. Run the instrumented matrix | Repeat the same matrix with the matching instrumented builds, using the same schedules and settings. | Diagnostic results are recorded and compared with step 7; differences attributable to probes are identified or marked unresolved. | &nbsp; |
@@ -191,7 +196,13 @@ configuration, compiler, Qt version, flags and target platform. Record the
 commit IDs and build commands; if `main` has moved since the branch diverged,
 also build and report the branch's base commit as a control for unrelated
 changes. If a divergence is found, pin the `main` commit for the comparison
-rather than silently switching baselines mid-run. See
+rather than silently switching baselines mid-run. For Step 5, use the pinned
+application revisions from Step 1 for comparability, not the current branch
+tip, which also contains test-only commits. The current `main` and branch
+merge base is `58f5ab290dc5bc3458dff754789bf7ad810575e9`; its only change
+relative to the pinned main is to `src/util.h`. A separate base control is
+not required for the Step 5 comparison with the pinned main; if building
+current `main` instead, also build and report the base control. See
 [COMPILING.md](../../COMPILING.md) for platform instructions. Use
 `build/packet-loss-timing/` for builds and generated evidence; it is ignored
 by Git. Keep tooling in `test/packet-loss-timing/`.
@@ -232,6 +243,7 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Step 3 tooling committed; no new application executable build | 2026-12-27T12:31:44Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `2c38a6d1735450da09dd487a50509da0755cb25d` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `2c38a6d1735450da09dd487a50509da0755cb25d` (test-only commit; replaced `506cabf7`) |
 | Step 4 adapter QtTest build; no application executable build | 2026-12-27T13:18:04Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step4-adapter-20261227`; working checkout `e49a32f43c730a4d40210039cfc1772cb92c1991` plus uncommitted test changes |
 | Step 4 timing QtTest build; no application executable build | 2026-12-27T13:32:36Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step4-timing-20261227`; working checkout `e49a32f43c730a4d40210039cfc1772cb92c1991` plus uncommitted test changes |
+| Step 4 tooling committed; Step 5 plan clarified (no build) | 2026-12-27 | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `c9c5c37e8cb54d8e6ab2aab55f16ac72ed14adbf` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | Working checkout `c9c5c37e8cb54d8e6ab2aab55f16ac72ed14adbf` plus uncommitted plan; no new build; Step 5 still unstarted |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -850,6 +862,130 @@ buffer-window consequence, not a new production change. The first run's
 full log was overwritten by the successful rerun; only the excerpt survives.
 The earlier adapter runs used two incorrect relative project paths that
 failed before compilation; the commands above use absolute paths instead.
+
+### Step 5: comparable executable instrumentation (not started)
+
+Implement only Step 5 in this turn. Its output is a reproducible build mode
+and calibration evidence, not the Step 6 matrix runner or a claim of
+whole-endpoint acceptance. Reuse [Step 4's timing boundary](#step-4-channel-level-timing-tests-complete),
+[the build helper](build.py) and [the smoke setup](smoke.py); do not
+retime the QtTest as a substitute for this step. The
+[unit-testing PR](https://github.com/jamulussoftware/jamulus/pull/3828)
+offers QtTest/Python and evidence-collection patterns, not a real
+client/server timing harness; use the existing Python tests and retain
+machine-readable evidence here.
+
+1. **Make the build mode reproducible.** Extend `build.py` with an explicit
+   instrumented mode and separate build ID; keep the clean mode unchanged.
+   Pin `--main bd8d053231096383f45b8700c796b5cc534de0b3` and
+   `--branch 21f223aca84b787b179753817a9c7a8ffd6810d3` for comparison
+   with Step 1. Use new isolated checkouts, not the clean Step 1 sources;
+   the helper currently rejects tracked modifications, so make the overlay
+   explicit and validate it rather than disabling that guard. The overlay
+   must be sourced from the tooling checkout and applied identically to both
+   pinned revisions; it must not change feature behaviour or require
+   `CChannel::ProcessRawAudio()` on the baseline. Preserve application
+   revisions separately from the tooling revision and overlay hashes, and
+   record the exact command, compiler, Qt version and build logs. Build
+   `main-instrumented` and `branch-instrumented` with client and server
+   support; `base-instrumented` is needed only if selecting a divergent
+   baseline. Keep the clean executable names and their existing users
+   compatible; if instrumented runs need to reuse `smoke.py`/`loss.py`,
+   provide a selector that still resolves `main`/`branch` for clean builds.
+   The manifest must identify probe mode, binary paths and whether startup
+   passed for each instrumented binary in both modes.
+
+2. **Add one shared, opt-in probe implementation.** Put the probe sources in
+   `test/packet-loss-timing/`, and add a named qmake configuration, e.g.
+   `CONFIG+=packet_loss_timing`, to include them in the isolated builds
+   without changing clean builds. The probe must compile out when disabled.
+   Use `std::chrono::steady_clock`, a bounded preallocated store and
+   lock-free hand-off if needed; no allocation, file I/O, logging or
+   synchronous output on any hot path. Drain/flush outside callbacks (e.g.
+   on a separate thread or at shutdown); a full store must not silently
+   discard callbacks or block the audio thread. Record a separate count of
+   dropped diagnostic samples and report it as incomplete; for whole-callback
+   acceptance, retain every callback or fail the run explicitly. Preallocate
+   before measurement and provide a runtime output path, plus disabled and
+   probe-only modes to separate binary/branch overhead from active recording.
+   Ensure clean and instrumented builds use the same compiler flags apart
+   from the explicit probe switch; do not add timing flags only to one
+   revision. Keep API and build machinery testable; add focused tests for
+   capture modes, overflow, deadlines and output fields.
+
+3. **Place comparable boundaries in both revisions.** Use the same names and
+   strategy on both endpoints and versions; preserve return paths and avoid
+   adding a branch-only call to the baseline. The pinned baseline and branch
+   both have the following boundaries:
+
+   | Probe | Boundary | Required evidence |
+   | --- | --- | --- |
+   | Client `callback` | `CClient::AudioCallback()` in [client.cpp](../../src/client.cpp#L1539), which calls `ProcessSndCrdAudioData()` | Every entry, duration and start-to-start interval; record device buffer samples and deadline |
+   | Client `jack-callback` | The Linux JACK entry `CSound::process()` in [sound.cpp](../../src/sound/jack/sound.cpp#L360), including its callback mutex and conversion around the application callback | Every entry, duration and start-to-start interval; use the JACK frame count for its deadline; separately retain driver errors/underruns/overruns where observable. Keep this distinct from the application callback so nested spans are not added together |
+   | Client `get-data` and `receive-raw` | In `ProcessAudioDataIntern()`: `Channel.GetData()` and then the raw receive branch, spanning the baseline's copy/zero-fill or the branch's `ProcessRawAudio()` call | Label status, and time only the raw branch for `receive-raw`; use the same end boundary, before subsequent processing; record an `Opus`/`raw` label if useful for controls |
+   | Server `callback` | `CServer::OnTimer()` in [server.cpp](../../src/server.cpp#L653), including the global-mutex acquisition and both thread-pool waits | Every entry, duration and start-to-start interval; use the actual server cycle and record thread mode and connected-client count |
+   | Server `get-data` and `receive-raw` | In `DecodeReceiveData()`: per-channel `GetData()` and the raw receive branch, spanning copy/zero-fill or `ProcessRawAudio()` | Tag channel ID and status; skip non-raw decoding for `receive-raw`; include the real channel mutex but do not wrap the whole decode phase as `receive-raw` |
+
+   For `get-data` and `receive-raw`, use separate adjacent spans if possible:
+   the former ends immediately after `GetData()`; the latter starts immediately
+   before raw processing and ends after it. Do not include the intervening
+   status/codec handling in either span. Where it is impossible to retain
+   that boundary on a pinned revision, report the exact common span instead
+   and do not call it equivalent. The server's `GetData()` and processing
+   may execute in the timer thread or a pool worker; record thread context
+   where useful. The global `Mutex` is held across decode in `OnTimer()`;
+   `PutAudioData()` also takes it on the server side, while `GetData()` and
+   the branch's look-ahead take the channel's `MutexSocketBuf`. Label these
+   separately; do not attribute all mutex waiting to look-ahead.
+   An optional branch-only `ProcessRawAudio()`/look-ahead probe is diagnostic
+   only and must not enter a baseline comparison. It is not a prerequisite.
+
+4. **Calibrate the probes and compare clean versus instrumented.** Add a
+   small, repeatable calibration command, reusing the Step 2 real
+   client/server and JACK setup if needed. Record at least:
+   - A standalone probe-only benchmark (no production work): disabled
+     versus active recording, including clock reads, storage and drain
+     overhead; retain sample count, p99, p99.9 and maximum plus command.
+   - Connected no-loss runs for both clean and instrumented variants on both
+     pinned revisions, sequentially, with matched settings and at least
+     64 samples; record raw negotiation, verified signal and teardown. A
+     matched short loss calibration (e.g. the Step 3 single loss in each
+     direction) is recommended to exercise look-ahead/lock contention and
+     the loss-status fields; it is not the full matrix. Report it separately
+     if not run. If an external observer can measure clean callback timing
+     without a production probe, retain it; otherwise explicitly state that
+     the clean comparison uses the existing common test boundary/external
+     diagnostics, and do not claim clean callback percentiles from an
+     instrumented binary. Use the [Step 4 fixture](#timing-implementation-and-evidence-2026-12-27)
+     for a comparable channel boundary if useful; its samples are not
+     whole-endpoint evidence.
+   - A bounded concurrent receive workload to expose channel-mutex contention
+     (client receive and simultaneous arrivals at the server). Do not claim
+     the global server mutex is measured by a sequential QtTest. If no
+     contention is observable, record the workload, sample count and
+     limitation rather than inferring zero contention.
+   - Check the probe's own overhead against the external/clean observations.
+     If an instrumented build misses a deadline that the clean build does
+     not, investigate the probe before attributing it to interpolation.
+     Record which measurements were unavailable or incomplete, and do not
+     claim the comparison passed if there is no comparable clean evidence.
+
+5. **Verify and hand off.** Run the focused Python tests, formatter checks
+   and `git diff --check`; run the actual instrumented builds and startup
+   checks, and retain failed attempts. For a connected calibration, use a
+   unique `run-id`; record evidence under `runs/<run-id>/` (Step 5 can use
+   its own `calibration/` subdirectory, but must retain commands, manifests,
+   raw samples and summaries). Record the actual 64/128-sample cycle
+   (1,333,333 / 2,666,666 ns at 48 kHz), distinguish callback duration from
+   interval, and report p99, p99.9, maximum, overrun count and sample count
+   for each probe plus expected/observed callback counts. Verify that all
+   whole callbacks were retained (or explicitly mark the run incomplete),
+   that no probe writes on the hot path, and that clean and instrumented
+   results are labelled separately. Compare each revision's instrumented
+   output with its clean control, and explain any difference, including any
+   added contention, or mark it unresolved. No Step 6 tooling or full matrix
+   is required; record the commands, paths and blockers in this plan and
+   mark Step 5 complete only once these criteria pass.
 
 ## C. Deterministic loss and timing cases
 

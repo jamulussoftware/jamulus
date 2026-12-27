@@ -7,8 +7,9 @@ Licensed under AGPL 3.0 or any later version. See COPYING for details.
 # Raw-audio packet-loss timing test plan
 
 This directory is reserved for tooling and evidence to assess worst-case timing
-for raw-audio packet-loss interpolation on `packet-loss-interpolation`. This
-document is a plan; timing tools described below are not implemented here.
+for raw-audio packet-loss interpolation on `packet-loss-interpolation`. It
+contains build, smoke and loss tooling; the timing tools described below are
+not implemented here.
 Implement and verify **one numbered step per turn**,
 unless a step explicitly says it can be run in parallel. An agent should not
 start the next step after completing its assigned step.
@@ -47,9 +48,9 @@ start the next step after completing its assigned step.
 ## Generalised reusable knowledge
 
 Read this section regardless of the assigned step: its lessons are not
-step-specific. The examples below were first observed during the connected
-smoke test; see [step 2 implementation and evidence](#step-2-implementation-and-evidence)
-for their origin and retained results.
+step-specific. The examples below come from the
+[connected smoke test](#step-2-implementation-and-evidence) and
+[Step 3 injector verification](#step-3-deterministic-udp-loss-injector).
 
 - Verify negotiation and signal separately from process startup. The first
   transport announcement can still describe raw PCM without a counter
@@ -58,6 +59,12 @@ for their origin and retained results.
   packets in the client-to-server direction. For later loss tests, wait for
   the final properties, track the transition explicitly and do not assume
   every packet has a counter just because the final negotiation does.
+- Client and server audio counters are independent; equal numbers in both
+  directions do not identify the same audio frame. In the single-loss retry
+  for input sequence 42, `main`'s matched echo was outgoing sequence 42 but
+  `branch`'s was 41. Correlate receiver evidence by time and PCM rather than
+  relying on equal counters. The fixed schedule is applied independently in
+  each direction; it does not synchronise the two endpoints' counters.
 - Allow for startup fade-in when testing signal strength. The final run had
   1,858/2,420 and 1,856/2,420 server-to-client packets above the smoke
   signal threshold for `main` and `branch` respectively; early packets were
@@ -73,7 +80,8 @@ for their origin and retained results.
   separation worked with the existing JACK development library, but it is
   not proof of timing neutrality: later timing runs must account for or
   remove observer/helper overhead rather than treating this smoke setup as
-  an acceptance baseline.
+  an acceptance baseline. The Step 3 observer additionally computes peaks
+  and selected PCM samples; it is a functional verifier, not a timing probe.
 - A failed setup attempt is still useful evidence: the first D-Bus wrapper
   attempt failed before PipeWire started because parent and child both tried
   to create the run directory exclusively. The general pattern is to reserve
@@ -96,6 +104,11 @@ for their origin and retained results.
   frames and compare both silence and interpolation. The observed echo may
   itself be dropped by a simultaneous server-to-client schedule: inspect it
   before applying that second loss, not only in the forwarded packet list.
+- Keep application revisions separate from the tooling revision. Step 3's
+  real runs reused Step 1's pinned application binaries; committing or
+  rebasing the test tooling did not rebuild those binaries. Record both
+  revision sets when they differ rather than treating the branch tip as the
+  executable revision.
 - The [latest PR follow-up](https://github.com/jamulussoftware/jamulus/pull/4042#discussion_r5064225047)
   reports recovery jumps, not a blocker for that PR. The reviewer measured
   about 300 jumps in 19 seconds on Linux at 128 samples, using a sine tone,
@@ -202,7 +215,9 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Step 2 connected smoke; reused pinned step 1 executables | 2026-12-21T20:56:15Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step2-20261221-final` |
 | Step 3 partial injector verification; reused pinned step 1 executables | 2026-12-24 | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step3-20261224-c2s` (application revisions); checkout `f9e96a9a0407ade6d91650075346493c4391eae2` changed only test tooling |
 | Branch rebased onto local `main`; Step 3 working changes stashed and restored | 2026-12-25T09:47:39Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `48ee1f7eb0f9c5f834dc7798778e0690266eb0d7` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` (rebase base) |
+| Step 2 smoke retry; reused pinned step 1 executables | 2026-12-27T12:05:20Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step2-20261227-main-retry` (application revisions; no new executable build) |
 | Step 3 completion verification; reused pinned step 1 executables | 2026-12-27T12:27:29Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step3-20261227-final-both`; single runs `step3-20261227-fixed-single-c2s-retry` and `step3-20261227-final-single-s2c` (application revisions; no new executable build) |
+| Step 3 tooling committed; no new application executable build | 2026-12-27T12:31:44Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `2c38a6d1735450da09dd487a50509da0755cb25d` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `2c38a6d1735450da09dd487a50509da0755cb25d` (test-only commit; replaced `506cabf7`) |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -523,10 +538,12 @@ processes exited 0. Evidence: `build/packet-loss-timing/runs/step3-20261224-c2s/
 (`status.json`, per-pair `status.json`, `loss.jsonl`, `packets.jsonl` and logs).
 Earlier pylint reported 9.99/10 for an unused import; it was removed. The
 first server-to-client attempt was interrupted, but the later
-`step3-20261224-s2c` run passed on both builds. The original combined run
-`step3-20261224-both` failed only on `main`: it examined the server echo after
-applying reverse loss and could not see its silent packets. That failed run
-is retained; it was not an expected production failure.
+`step3-20261224-s2c` run passed on both builds. Despite the `20261224`
+names, both that run and the original combined run `step3-20261224-both`
+actually ran on 2026-12-27; use the timestamps in their status files. The
+combined run failed only on `main`: it examined the server echo after applying
+reverse loss and could not see its silent packets. That failed run is
+retained; it was not an expected production failure.
 
 ```sh
 pylint test/packet-loss-timing/build.py test/packet-loss-timing/smoke.py test/packet-loss-timing/loss.py test/packet-loss-timing/test_build.py test/packet-loss-timing/test_smoke.py test/packet-loss-timing/test_loss.py
@@ -540,8 +557,9 @@ unit tests explicitly exercise forwarding in default sequence mode when
 counterless raw audio arrives, and the observed-order fallback selects only
 counterless raw packets by their order. No timing probes were added.
 
-Completion evidence (2026-12-27): all 24 Python tests passed and pylint scored
-10/10; the C++ formatter passed. The final combined run dropped 16 packets in
+Completion evidence (2026-12-27): all 24 Python tests passed (14 injector tests,
+including six new regressions) and pylint scored 10/10; the C++ formatter
+passed. The final combined run dropped 16 packets in
 each direction on both builds, forwarded 22 client-to-server and 36
 server-to-client control packets on each, and all children exited 0. The
 server echo was observed before reverse loss; `main` showed 8 silent frames
@@ -558,8 +576,11 @@ needed for the separate recovery-jump investigation. Runs extend observation
 120 ms after the last selected drop when the requested duration is shorter.
 Evidence for each run is under `build/packet-loss-timing/runs/<run-id>/`.
 The earlier local Step 3 commit `506cabf7` (`3: work in progress`) was not
-present on the PR head checked that day, `48ee1f7e`; the fixes above are
-working-tree changes to that commit.
+present on the PR head checked earlier that day, `48ee1f7e`. The fixes were
+folded into `2c38a6d1735450da09dd487a50509da0755cb25d` (`3: deterministic
+loss injector`), committed at 12:31:44Z; the PR head and local branch both
+pointed to it when reviewed. This commit changes only test tooling and the
+plan; it does not rebuild the pinned application executables.
 
 Run the four pairs in this order of stages:
 
@@ -582,6 +603,73 @@ the server, not separate streams for every musician. Use the four-pair matrix
 above for the small setup; the full-load comparison can be limited to
 `main`/`main` versus `branch`/`branch`.
 
+### Step 4: channel-level timing tests (not started)
+
+This step adds comparable QtTest timing coverage; it does not add production
+instrumentation or run the executable matrix. The existing
+[QtTest harness](../tst_rawaudio.cpp) tests behaviour, not timing: it currently
+has eight cases, all branch-specific, and allocates a `CVector` in each
+`Put()` and `Get()`. It also initialises a fixed four-frame jitter buffer.
+Use this as a fixture reference, not as a benchmark as-is. The existing
+[qmake project](../rawaudio.pro) is available on the pinned branch revision
+`21f223aca84b787b179753817a9c7a8ffd6810d3`, but the pinned `main` revision
+`bd8d053231096383f45b8700c796b5cc534de0b3` has no `test/` tree. It also
+lacks `CChannel::ProcessRawAudio()` and `CNetBuf::PeekNextValid()`.
+Do not assume the current harness can compile unchanged on `main`.
+
+- Keep the production sources for each revision separate. Overlay only the
+  test project and harness sources into an isolated baseline checkout, not
+  production files. Prefer a common timing test source that builds on both
+  revisions, with a test-only adapter for their different loss paths; either
+  gate the existing branch-only Qt tests explicitly or put them in a separate
+  test target. Do not add a new helper to baseline production merely to make
+  the benchmark compile.
+- The common public boundary is `CChannel::GetData()` followed by the
+  receive-side raw processing. On pinned `main`, both
+  [client](https://github.com/jamulussoftware/jamulus/blob/bd8d053231096383f45b8700c796b5cc534de0b3/src/client.cpp#L1734)
+  and
+  [server](https://github.com/jamulussoftware/jamulus/blob/bd8d053231096383f45b8700c796b5cc534de0b3/src/server.cpp#L1010)
+  copy valid raw PCM and explicitly zero-fill a missing frame. The branch
+  calls [ProcessRawAudio()](../../src/channel.cpp#L661) after `GetData()`
+  in both paths; it copies valid data and interpolates missing data using
+  the previous output and, when valid, the next buffered frame. A test-only
+  baseline adapter should reproduce its `memcpy`/`memset` boundary, not
+  call a branch-only function or time only `GetData()`.
+- Preallocate packet, receive and output buffers and packet patterns outside
+  the timed region. The channel's `GetData()` acquires a per-channel mutex
+  and invokes `CNetBufWithStats::Get()`, which updates simulation buffers;
+  keep that shared work in both variants and do not silently substitute a
+  bare `CNetBuf`. Set `iAudioFrameSizeSamples` explicitly to 64 or 128 in
+  the fixture: `CChannel` defaults it to 128 and `GetData()` subtracts it
+  from the connection timeout. Reset that timeout outside timing and assert
+  that each measured call is still connected; otherwise long runs can drift
+  into `GS_CHAN_NOT_CONNECTED`. Keep buffer size fixed and `bDoAutoSockBufSize`
+  disabled; automatic resizing is a separate diagnostic case.
+- Explicitly arrange `Put()` and `Get()` order. In sequence mode, a failed
+  `Get()` advances the get position; the branch's `PeekNextValid()` then
+  sees the next frame if it was already put. Thus “next buffered” and “next
+  unavailable” must use distinct, asserted setups, not a generic loss flag.
+  In legacy mode, an empty buffer does not provide look-ahead; the branch
+  can still interpolate from the previous output towards zero, whereas the
+  baseline immediately fills silence. Cover 64/128 samples and mono/stereo
+  for each case; record the network frame size and audio channels separately.
+- For simultaneous loss on several clients, a Step 4 fixture can exercise
+  separate channel objects with a coordinated schedule. Do not present that
+  as server-global mutex contention or scheduling evidence: those belong to
+  Step 5/9. Likewise, the mixed raw/Opus executable control belongs to
+  Step 10; keep this focused harness raw-only unless a separate control is
+  explicitly added.
+- Use a monotonic clock (C++11 `std::chrono::steady_clock`), warm up, and
+  retain individual nanosecond samples in preallocated storage; Qt's
+  `QBENCHMARK` alone is not a substitute for individual samples. Keep
+  Qt assertions, logging and result formatting outside the timed region;
+  verify output and the actual case before/after timing, not on every timed
+  iteration. Report sample count, p99, p99.9 and maximum plus the applicable
+  1.333 ms / 2.667 ms reference. These channel tests cannot establish
+  whole-endpoint deadline acceptance or every-frame behaviour; that belongs
+  to the later clean matrix. Record commands, revisions and output paths for
+  both builds, including failures; no timing results exist yet.
+
 ## C. Deterministic loss and timing cases
 
 Extend the existing [QtTest harness](../tst_rawaudio.cpp) for exact
@@ -589,7 +677,8 @@ channel-level cases. Its `CRawAudioChannel` can insert packets by sequence
 number and can distinguish a missing frame from a missing next frame. The
 baseline does not necessarily expose the new helper, so add an equivalent
 receive/processing boundary that can be timed on both versions rather than
-assuming identical helpers exist.
+assuming identical helpers exist. Use the [Step 4 hand-off](#step-4-channel-level-timing-tests-not-started)
+for the baseline build and fixture constraints.
 
 Provide a test-side UDP injector, proxy or equivalent hook for the executable
 matrix. Select packets by direction and sequence number, log what was dropped
@@ -651,7 +740,8 @@ The current [injector](loss.py#L54) selects each target sequence only once
 per direction per run, so it cannot reproduce “every 20th packet” repeatedly
 across 8-bit wrap. The [smoke runner](smoke.py#L217) and its client settings
 currently select 64 samples; the [JACK helper](smoke_jack.cpp#L28) captures
-frame peaks, not adjacent PCM samples. To investigate independently:
+peaks and five PCM positions, including frame boundaries, not a complete
+adjacent-sample trace. To investigate independently:
 
 - Add a periodic loss schedule with a defined phase and explicit direction;
   it must continue across sequence wrap and record the actual selected packets.

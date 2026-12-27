@@ -4,7 +4,7 @@
 
 We encourage responsible disclosure practices for security vulnerabilities.
 
-If you think you have found a security-relevant issue, please send the details to **team@jamulus.io**.
+If you think you have found a security-relevant issue, please send the details to **team@jamulus.app**.
 
 We will then
 

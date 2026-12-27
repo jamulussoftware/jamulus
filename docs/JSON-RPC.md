@@ -247,7 +247,7 @@ Parameters:
 
 | Name | Type | Description |
 | --- | --- | --- |
-| params.directory | string | Socket address of directory to query. Example: anygenre1.jamulus.io:22124 |
+| params.directory | string | Socket address of directory to query. Example: anygenre1.jamulus.app:22124 |
 
 Results:
 

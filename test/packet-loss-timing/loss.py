@@ -259,7 +259,8 @@ class LossSession(smoke.SmokeSession):
 
     def jack_command(self, jack_name):
         """Capture per-callback signal levels when checking client receive loss."""
-        return super().jack_command(jack_name) + ["--frames"]
+        command = super().jack_command(jack_name)
+        return command if "--frames" in command else command + ["--frames"]
 
     def audio_record(self, data, direction, decision, index):
         """Retain selected PCM and neighbouring frames, and observe server echo before loss."""
@@ -498,6 +499,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-id", type=build.build_id, required=True)
     parser.add_argument("--run-id", type=build.build_id, required=True)
+    smoke.instrumented_argument(parser)
+    parser.add_argument("--probe-mode", choices=("disabled", "probe-only", "record"))
+    parser.add_argument("--server-fast", action="store_true")
+    parser.add_argument("--server-threads", action="store_true")
     parser.add_argument("--direction", choices=(*DIRECTIONS, "both"), default="both")
     parser.add_argument("--schedule", type=parse_schedule, default=DEFAULT_SCHEDULE,
                         help="inclusive comma-separated 0-255 values/ranges; wrap e.g. 252-3")

@@ -259,10 +259,20 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
                        "-i", str(ini), "-p", "0", "-c",
                        f"127.0.0.1:{self.front.getsockname()[1]}"],
         }
+        if getattr(self.args, "server_fast", False):
+            commands["server"].append("-F")
+        if getattr(self.args, "server_threads", False):
+            commands["server"].append("-T")
         for name, command in commands.items():
             self.commands[name] = command
             log = self.directory / (name + ".log")
-            process, output = launch(command, log, self.environment)
+            environment = self.environment.copy()
+            probe_mode = getattr(self.args, "probe_mode", None)
+            if probe_mode is not None and name in ("client", "server"):
+                environment["JAMULUS_PACKET_LOSS_PROBE"] = probe_mode
+                environment["JAMULUS_PACKET_LOSS_PROBE_OUTPUT"] = str(self.directory /
+                                                                       (name + "-timing.jsonl"))
+            process, output = launch(command, log, environment)
             stack.callback(output.close)
             stack.callback(build.stop_process, process)
             self.processes[name] = process
@@ -270,7 +280,10 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
 
     def jack_command(self, jack_name):
         """Return the JACK generator/capture command."""
-        return [str(self.directory.parent / "smoke_jack"), jack_name]
+        command = [str(self.directory.parent / "smoke_jack"), jack_name]
+        if getattr(self.args, "jack_frames", False):
+            command.append("--frames")
+        return command
 
     def receive(self, packet_log):
         """Forward all datagrams unchanged and inspect validated protocol and raw audio."""
@@ -362,10 +375,10 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
         return {name: direction.summary() for name, direction in self.directions.items()}
 
 
-def run_pair(name, binary, directory, args, environment):
+def run_pair(name, binary, directory, args, environment, session_type=SmokeSession):  # pylint: disable=too-many-arguments,too-many-positional-arguments
     """Run and record a single pair, preserving evidence even if it fails."""
     directory.mkdir(parents=True)
-    session = SmokeSession(name, binary, directory, args, environment)
+    session = session_type(name, binary, directory, args, environment)
     result = {"started": build.utc_now(), "binary": str(binary), "status": "running"}
     with (directory / "packets.jsonl").open("w") as packet_log, ExitStack() as stack:
         try:
@@ -422,7 +435,7 @@ def smoke(args, environment):
 
 
 def run_pairs(args, environment, status, pair_runner):
-    """Compile the shared helper and run clean pairs sequentially with retained status."""
+    """Compile the shared helper and run selected pairs sequentially with retained status."""
     run = build.run_path(args.run_id)
     build.write_json(run / "status.json", status)
     try:
@@ -432,7 +445,8 @@ def run_pairs(args, environment, status, pair_runner):
         status["compiler"] = compiler
         build.run_logged(compiler, build.REPO, run / "jack-build.log")
         for name in ("main", "branch"):
-            binary = build.binary_path(args.build_id, name)
+            instrumented = getattr(args, "instrumented", False)
+            binary = build.binary_path(args.build_id, name, instrumented)
             if not binary.is_file():
                 raise ValueError("missing executable: " + str(binary))
             status["sessions"][name] = pair_runner(name, binary, run / name, args, environment)
@@ -450,8 +464,12 @@ def run_pairs(args, environment, status, pair_runner):
 
 def run_audio(args, action, script):
     """Run a test action in an existing JACK setup or a private D-Bus/PipeWire session."""
-    build.run_path(args.run_id).mkdir(
-        parents=True, exist_ok=os.environ.get("JAMULUS_PACKET_LOSS_DBUS") == "1")
+    run = build.run_path(args.run_id)
+    wrapper = (os.environ.get("JAMULUS_PACKET_LOSS_WRAPPER") == "1" and
+               os.environ.get("JAMULUS_PACKET_LOSS_DBUS") != "1" and
+               run.is_dir() and (run / "runner.txt").is_file())
+    run.mkdir(parents=True, exist_ok=wrapper or
+              os.environ.get("JAMULUS_PACKET_LOSS_DBUS") == "1")
     if not args.dummy_pipewire:
         action(args, dict(os.environ))
     elif os.environ.get("JAMULUS_PACKET_LOSS_DBUS") == "1":
@@ -462,11 +480,22 @@ def run_audio(args, action, script):
         subprocess.run(command, env=dict(os.environ, JAMULUS_PACKET_LOSS_DBUS="1"), check=True)
 
 
+def instrumented_argument(parser):
+    """Add the shared explicit executable selector."""
+    parser.add_argument("--instrumented", action="store_true",
+                        help="select main-instrumented and branch-instrumented")
+
+
 def main():
     """Run with an existing JACK instance or the step 1 private PipeWire setup."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-id", type=build.build_id, required=True)
     parser.add_argument("--run-id", type=build.build_id, required=True)
+    instrumented_argument(parser)
+    parser.add_argument("--probe-mode", choices=("disabled", "probe-only", "record"))
+    parser.add_argument("--jack-frames", action="store_true")
+    parser.add_argument("--server-fast", action="store_true")
+    parser.add_argument("--server-threads", action="store_true")
     parser.add_argument("--client-prefix", default="", help="e.g. 'pw-jack -p 64'")
     parser.add_argument("--timeout", type=float, default=15)
     parser.add_argument("--duration", type=float, default=3)

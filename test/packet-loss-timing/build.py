@@ -4,10 +4,11 @@
 # Author(s): The Jamulus Development Team
 # Licensed under AGPL 3.0 or any later version. See COPYING for details.
 
-"""Build and check clean Linux Jamulus executables for packet-loss timing."""
+"""Build and check clean or instrumented Linux Jamulus executables for packet-loss timing."""
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,14 @@ import time
 
 REPO = Path(__file__).resolve().parents[2]
 OUTPUT = REPO / "build" / "packet-loss-timing"
+OVERLAY = {
+    "packet-loss-timing.pro": "overlay.pro",
+    "test/packet-loss-timing/probe.pri": "probe.pri",
+    "test/packet-loss-timing/probe.h": "probe.h",
+    "test/packet-loss-timing/probe.cpp": "probe.cpp",
+    "test/packet-loss-timing/production.py": "production.py",
+}
+PRODUCTION = {"src/client.cpp", "src/server.cpp", "src/sound/jack/sound.cpp"}
 
 
 def utc_now():
@@ -93,9 +102,14 @@ def application_version(binary, log):
     raise ValueError("unexpected executable version: " + version)
 
 
-def binary_path(build_id, name):
+def binary_name(name, instrumented=False):
+    """Name an instrumented executable without changing clean build names."""
+    return name + "-instrumented" if instrumented else name
+
+
+def binary_path(build_id, name, instrumented=False):
     """Return the named executable path."""
-    return OUTPUT / "bins" / build_id / name
+    return OUTPUT / "bins" / build_id / binary_name(name, instrumented)
 
 
 def source_path(build_id, name):
@@ -108,6 +122,72 @@ def run_path(build_id):
     return OUTPUT / "runs" / build_id
 
 
+def overlay_hashes():
+    """Hash the tooling checkout's exact overlay, including the qmake wrapper."""
+    directory = Path(__file__).resolve().parent
+    return {target: hashlib.sha256((directory / source).read_bytes()).hexdigest()
+            for target, source in OVERLAY.items()}
+
+
+def validate_overlay(source, hashes, install=False):
+    """Validate isolated overlay contents and reject unrelated checkout changes."""
+    allowed = set(hashes)
+    status = capture(["git", "status", "--porcelain", "--untracked-files=all"], source)
+    for line in status.splitlines():
+        if line.startswith("?? ") and line[3:] in allowed:
+            continue
+        if line.startswith(" M ") and line[3:] in PRODUCTION:
+            continue
+        raise ValueError("checkout has unexpected changes: " + str(source) + ": " + line)
+    directory = Path(__file__).resolve().parent
+    for target, expected in hashes.items():
+        path = source / target
+        if not path.exists() and install:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(directory / OVERLAY[target], path)
+        if not path.is_file():
+            raise ValueError("missing probe overlay: " + str(path))
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != expected:
+            raise ValueError("probe overlay hash mismatch: " + str(path))
+    return sorted(allowed)
+
+def production_overlay(source, apply=False):
+    """Verify or apply only the known equivalent production probe edits."""
+    command = [sys.executable, str(source / "test/packet-loss-timing/production.py"),
+               str(source)]
+    if apply:
+        command.append("--apply")
+    return json.loads(capture(command))
+
+
+def checkout_revision(source, revision, log, overlay):
+    """Prepare an isolated checkout and validate any explicitly installed overlay."""
+    if not source.exists():
+        source.parent.mkdir(parents=True, exist_ok=True)
+        run_logged(["git", "clone", "--quiet", "--shared", "--no-checkout", str(REPO),
+                    str(source)], REPO, log)
+    if overlay and (source / "Jamulus.pro").exists():
+        tracked = capture(["git", "status", "--porcelain", "--untracked-files=no"], source)
+        if tracked and (not set(line[3:] for line in tracked.splitlines()) <= PRODUCTION or
+                        capture(["git", "rev-parse", "HEAD"], source) != revision):
+            raise ValueError("checkout has unexpected tracked changes: " + str(source))
+        if tracked:
+            production_overlay(source)
+    if (not (source / "Jamulus.pro").exists()
+            or capture(["git", "rev-parse", "HEAD"], source) != revision):
+        run_logged(["git", "checkout", "--quiet", "--detach", revision], source, log)
+    if not (source / "Jamulus.pro").exists():
+        raise ValueError("checkout does not contain Jamulus.pro: " + str(source))
+    tracked = capture(["git", "status", "--porcelain", "--untracked-files=no"], source)
+    if tracked and not (overlay and set(line[3:] for line in tracked.splitlines()) <= PRODUCTION):
+        raise ValueError("checkout has tracked changes: " + str(source))
+    if overlay:
+        validate_overlay(source, overlay, install=True)
+        validate_overlay(source, overlay)
+        production_overlay(source, apply=True)
+
+
 def build(args):
     """Build each selected revision with identical release settings."""
     revisions, base = select_revisions(args.main, args.branch)
@@ -115,15 +195,27 @@ def build(args):
     run_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = run_dir / "manifest.json"
     if manifest_path.exists():
-        if read_json(manifest_path)["revisions"] != revisions:
-            raise ValueError("build ID already used for different revisions; choose a new ID")
-        attempt = len(list(run_dir.glob("manifest-attempt-*.json"))) + 1
-        shutil.copy2(manifest_path, run_dir / f"manifest-attempt-{attempt}.json")
+        previous = read_json(manifest_path)
+        if previous["revisions"] != revisions or previous.get("mode", "clean") != args.mode:
+            raise ValueError("build ID already used for different revisions or mode; "
+                             "choose a new ID")
+        if args.mode == "instrumented" and previous["overlay"] != overlay_hashes():
+            raise ValueError("build ID already used for a different probe overlay; "
+                             "choose a new ID")
+        shutil.copy2(manifest_path, run_dir /
+                     f"manifest-attempt-{len(list(run_dir.glob('manifest-attempt-*.json'))) + 1}"
+                     ".json")
 
-    qmake_command = [executable(args.qmake), "Jamulus.pro", "CONFIG+=release"]
+    qmake_command = [executable(args.qmake),
+                     "packet-loss-timing.pro" if args.mode == "instrumented" else "Jamulus.pro",
+                     "CONFIG+=release"]
+    if args.mode == "instrumented":
+        qmake_command.append("CONFIG+=packet_loss_timing")
     make_command = [executable(args.make), "-j" + str(args.jobs), "release"]
     manifest = {
-        "build_id": args.build_id, "step": 1, "started": utc_now(),
+        "build_id": args.build_id, "step": 5 if args.mode == "instrumented" else 1,
+        "mode": args.mode,
+        "started": utc_now(),
         "revisions": revisions, "merge_base": base, "repository": str(REPO),
         "platform": platform.platform(), "machine": platform.machine(),
         "qmake": qmake_command[0],
@@ -132,34 +224,36 @@ def build(args):
         "compiler": capture(["g++", "--version"]).splitlines()[0],
         "jack": capture(["pkg-config", "--modversion", "jack"]),
         "commands": {"qmake": qmake_command, "make": make_command},
-        "binaries": {}, "logs": {}, "status": "running",
+        "binaries": {}, "binary_names": {}, "logs": {}, "status": "running",
     }
+    if args.mode == "instrumented":
+        manifest.update({
+            "tooling_revision": resolve("HEAD"), "overlay": overlay_hashes(),
+            "tooling_status": capture(["git", "status", "--porcelain", "--untracked-files=all",
+                                       "--", "test/packet-loss-timing"]),
+            "probe_mode": "disabled by default; runtime opt-in: probe-only or record",
+            "startup": None,
+        })
     write_json(manifest_path, manifest)
     for name, revision in revisions.items():
         source = source_path(args.build_id, name)
-        binary = binary_path(args.build_id, name)
+        binary = binary_path(args.build_id, name, args.mode == "instrumented")
         binary.parent.mkdir(parents=True, exist_ok=True)
-        log = run_dir / (name + "-build.log")
-        manifest["binaries"][name] = str(binary)
-        manifest["logs"][name] = str(log)
+        log = run_dir / (binary.name + "-build.log")
+        manifest["binaries"][binary.name] = str(binary)
+        manifest["binary_names"][name] = binary.name
+        manifest["logs"][binary.name] = str(log)
         manifest["status"] = name + ": running"
         write_json(manifest_path, manifest)
         try:
-            if not source.exists():
-                source.parent.mkdir(parents=True, exist_ok=True)
-                run_logged(["git", "clone", "--quiet", "--shared", "--no-checkout", str(REPO),
-                            str(source)], REPO, log)
-            if (not (source / "Jamulus.pro").exists()
-                    or capture(["git", "rev-parse", "HEAD"], source) != revision):
-                run_logged(["git", "checkout", "--quiet", "--detach", revision], source, log)
-            if not (source / "Jamulus.pro").exists():
-                raise ValueError("checkout does not contain Jamulus.pro: " + str(source))
-            if capture(["git", "status", "--porcelain", "--untracked-files=no"], source):
-                raise ValueError("checkout has tracked changes: " + str(source))
+            checkout_revision(source, revision, log, manifest.get("overlay"))
+            if args.mode == "instrumented":
+                manifest.setdefault("production", {})[name] = production_overlay(source)
+                write_json(manifest_path, manifest)
             run_logged(qmake_command, source, log)
             run_logged(make_command, source, log)
             shutil.copy2(source / "Jamulus", binary)
-            manifest.setdefault("versions", {})[name] = application_version(binary, log)
+            manifest.setdefault("versions", {})[binary.name] = application_version(binary, log)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             manifest["status"] = "failed: " + name
             manifest["error"] = str(error)
@@ -225,6 +319,14 @@ def archive_startup(run_dir, status_path):
                 shutil.copy2(log, archive / log.name)
 
 
+def record_startup(run_dir, manifest, results):
+    """Persist startup evidence and mirror it into instrumented build manifests."""
+    write_json(run_dir / "startup.json", results)
+    if manifest.get("mode") == "instrumented":
+        manifest["startup"] = results
+        write_json(run_dir / "manifest.json", manifest)
+
+
 def check_startups(args, environment=None):
     """Start each binary independently as a headless server and a real client."""
     run_dir = run_path(args.build_id)
@@ -241,11 +343,11 @@ def check_startups(args, environment=None):
         }
     write_json(run_dir / "startup.json", results)
     for name in manifest["revisions"]:
-        binary = binary_path(args.build_id, name)
+        binary = binary_path(args.build_id, name, manifest.get("mode") == "instrumented")
         if not binary.is_file():
             raise ValueError("missing executable: " + str(binary))
         checks = {"version": capture([str(binary), "--version"])}
-        client_ini = run_dir / (name + "-client.ini")
+        client_ini = run_dir / (binary.name + "-client.ini")
         client_ini.write_text("<client>\n</client>\n")
         commands = {
             "server": ([str(binary), "-s", "-n", "--noipv6", "--serverbindip4", "127.0.0.1",
@@ -257,9 +359,9 @@ def check_startups(args, environment=None):
                        ["Connecting to JACK", "Jamulus, Version"]),
         }
         for mode, (command, markers) in commands.items():
-            log = run_dir / (name + "-" + mode + ".log")
+            log = run_dir / (binary.name + "-" + mode + ".log")
             checks[mode] = {"command": command, "log": str(log), "status": "running"}
-            results["checks"][name] = checks
+            results["checks"][binary.name] = checks
             write_json(run_dir / "startup.json", results)
             try:
                 check_process(command, log, markers, args.timeout, environment)
@@ -270,11 +372,11 @@ def check_startups(args, environment=None):
                 results.setdefault("failures", []).append(f"{name}/{mode}: {error}")
             finally:
                 results["finished"] = utc_now()
-                write_json(run_dir / "startup.json", results)
+                record_startup(run_dir, manifest, results)
     if results.get("failures"):
         raise ValueError("; ".join(results["failures"]))
     results["status"] = "passed"
-    write_json(run_dir / "startup.json", results)
+    record_startup(run_dir, manifest, results)
 
 
 def wait_pipewire(process, environment, log, timeout):
@@ -340,10 +442,11 @@ def main():
     """Parse commands and report failures."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    build_parser = commands.add_parser("build", help="build clean release executables")
+    build_parser = commands.add_parser("build", help="build release executables")
     build_parser.add_argument("--build-id", type=build_id, default=utc_now().replace(":", ""))
     build_parser.add_argument("--main", default="refs/heads/main")
     build_parser.add_argument("--branch", default="refs/heads/packet-loss-interpolation")
+    build_parser.add_argument("--mode", choices=("clean", "instrumented"), default="clean")
     build_parser.add_argument("--qmake", default="qmake")
     build_parser.add_argument("--make", default="make")
     build_parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 2))

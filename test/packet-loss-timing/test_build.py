@@ -40,6 +40,43 @@ class BuildTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(argparse.ArgumentTypeError):
                 build.build_id(invalid)
 
+    def test_instrumented_names_are_explicit(self):
+        self.assertEqual(build.binary_name("main"), "main")
+        self.assertEqual(build.binary_name("branch"), "branch")
+        self.assertEqual(build.binary_name("main", True), "main-instrumented")
+        self.assertEqual(build.binary_path("id", "branch", True).name, "branch-instrumented")
+        self.assertEqual(build.binary_path("id", "branch").name, "branch")
+
+    def test_overlay_hashes_and_checkout_guard(self):
+        hashes = build.overlay_hashes()
+        self.assertEqual(set(hashes), {"packet-loss-timing.pro",
+                                       "test/packet-loss-timing/probe.pri",
+                                       "test/packet-loss-timing/probe.h",
+                                       "test/packet-loss-timing/probe.cpp",
+                                       "test/packet-loss-timing/production.py"})
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            subprocess = build.subprocess
+            subprocess.run(["git", "init", "-q", str(source)], check=True)
+            (source / "Jamulus.pro").write_text("original\n")
+            subprocess.run(["git", "-C", str(source), "add", "Jamulus.pro"], check=True)
+            subprocess.run(["git", "-C", str(source), "-c", "user.name=Test",
+                            "-c", "user.email=test@example.invalid", "commit", "-qm", "initial"],
+                           check=True)
+            self.assertEqual(build.validate_overlay(source, hashes, install=True), sorted(hashes))
+            self.assertEqual(build.validate_overlay(source, hashes), sorted(hashes))
+            (source / "unrelated").write_text("change")
+            with self.assertRaisesRegex(ValueError, "unexpected changes"):
+                build.validate_overlay(source, hashes)
+            (source / "unrelated").unlink()
+            (source / "Jamulus.pro").write_text("tracked change\n")
+            with self.assertRaisesRegex(ValueError, "unexpected changes"):
+                build.validate_overlay(source, hashes)
+            (source / "Jamulus.pro").write_text("original\n")
+            (source / "test/packet-loss-timing/probe.h").write_text("wrong\n")
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                build.validate_overlay(source, hashes)
+
     @patch.object(build, "capture", return_value="*** Jamulus, Version 3.12.6\n*** details")
     def test_version_retains_the_application_line(self, _capture):
         with tempfile.TemporaryDirectory() as directory:

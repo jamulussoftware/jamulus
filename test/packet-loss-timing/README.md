@@ -8,9 +8,9 @@ Licensed under AGPL 3.0 or any later version. See COPYING for details.
 
 This directory is reserved for tooling and evidence to assess worst-case timing
 for raw-audio packet-loss interpolation on `packet-loss-interpolation`. It
-contains build, smoke, loss and channel-level timing tooling; the executable
-timing tools described below are not implemented here. Step 5 is the next
-unstarted step; it is separate from the completed channel-level QtTest.
+contains build, smoke, loss and channel-level timing tooling plus the shared
+Step 5 probe implementation. Step 5 production boundaries and calibration
+are implemented and have passed. The matrix runner is not implemented.
 Implement and verify **one numbered step per turn**,
 unless a step explicitly says it can be run in parallel. An agent should not
 start the next step after completing its assigned step.
@@ -51,8 +51,9 @@ start the next step after completing its assigned step.
 Read this section regardless of the assigned step: its lessons are not
 step-specific. The examples below come from the
 [connected smoke test](#step-2-implementation-and-evidence),
-[Step 3 injector verification](#step-3-deterministic-udp-loss-injector) and
-[Step 4 channel timing](#step-4-channel-level-timing-tests-complete).
+[Step 3 injector verification](#step-3-deterministic-udp-loss-injector),
+[Step 4 channel timing](#step-4-channel-level-timing-tests-complete) and
+[Step 5 probe/build hand-off](#points-12-implementation-and-hand-off-2026-12-27).
 
 - Verify negotiation and signal separately from process startup. The first
   transport announcement can still describe raw PCM without a counter
@@ -126,6 +127,41 @@ step-specific. The examples below come from the
   interchangeable. The former compare `GetData()` plus receive-side
   processing and are not whole-callback acceptance evidence; the latter must
   retain every callback and calibrate their own overhead.
+- Distinguish recorder completeness, expected cadence and a deadline overrun.
+  `complete=true` plus `dropped_callbacks=0` means the recorder retained
+  everything it saw; it is not proof that the application invoked every
+  scheduled callback. Step 5 compares exact 64-sample cadence separately.
+  The manual retry had no mismatch; an earlier run recorded 4,772 server
+  callbacks against 4,773 expected, although the recorder had no drops.
+  The reason was not diagnosed; do not report it as a dropped diagnostic
+  sample or as a duration overrun. The external JACK helper has its own
+  startup/shutdown edges and may differ by one from the application span.
+- The silent shell wrapper and Python runner must not both reserve the same
+  directory exclusively: the wrapper creates it for logs, then marks only
+  its parent process to allow reuse. The D-Bus child is allowed to reuse it
+  as before; unmarked direct runs still reject an existing directory. Use a
+  fresh ID for a retry, and retain failed evidence before deleting it.
+- An isolated instrumentation overlay can be reproducible without modifying
+  the pinned `Jamulus.pro`: Step 5 uses an untracked root qmake wrapper
+  that includes the revision's unchanged project and conditionally adds the
+  probe. Both builds retained `APP_VERSION` with their pinned short IDs and
+  no `-dirty` suffix; `-DPACKET_LOSS_TIMING` was the only added probe
+  compiler flag. Validate explicit untracked overlay paths and hashes rather
+  than disabling the tracked-change guard. The same `--build-id` cannot
+  mix overlay hashes: choose a new ID when the overlay changes.
+- Keep clean and instrumented runtime modes separate, and run sequentially.
+  In Step 5, a run while the user reported heavy network load had external
+  contention tails around 21 ms and server callback duration overruns on
+  both revisions; an outside-VS-Code rerun had external maxima around
+  1.5 ms and no server callback duration overruns. Do not attribute the
+  earlier tails to interpolation or to the probe without independent evidence.
+- The probe's runtime output is per process: recording truncates the JSONL
+  and status files on open, so give a connected client and server distinct
+  paths and preserve separate run IDs. A startup check establishes process
+  startup only; it does not negotiate raw audio or produce callback samples.
+  The Step 5 startup checks used the default-disabled probe, not active
+  application recording. A standalone probe test is not a probe-overhead
+  benchmark or a measurement of production mutex contention.
 - The [latest PR follow-up](https://github.com/jamulussoftware/jamulus/pull/4042#discussion_r5064225047)
   reports recovery jumps, not a blocker for that PR. The reviewer measured
   about 300 jumps in 19 seconds on Linux at 128 samples, using a sine tone,
@@ -162,7 +198,7 @@ platform checks, not prerequisites for the initial Linux implementation.
 | 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ |
 | 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | ✅ |
 | 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | ✅ |
-| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them, without implementing the matrix runner or running a full matrix. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | &nbsp; |
+| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them, without implementing the matrix runner or running a full matrix. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | ✅ |
 | 6. Add the matrix runner and evidence format | Add tooling to select and run one pair, direction and scenario and to collect its outputs. | One clean scenario can be run by a documented command and produces the evidence files defined below, with a clear pass/fail and teardown. A full matrix run is not required yet. | &nbsp; |
 | 7. Run the clean matrix | Run all four pairs with no loss, then deterministic loss in each direction and both directions. | All required combinations have results or explicit failures; repeat runs, logs and loss verification are retained. No instrumentation is used for acceptance. | &nbsp; |
 | 8. Run the instrumented matrix | Repeat the same matrix with the matching instrumented builds, using the same schedules and settings. | Diagnostic results are recorded and compared with step 7; differences attributable to probes are identified or marked unresolved. | &nbsp; |
@@ -244,6 +280,10 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Step 4 adapter QtTest build; no application executable build | 2026-12-27T13:18:04Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step4-adapter-20261227`; working checkout `e49a32f43c730a4d40210039cfc1772cb92c1991` plus uncommitted test changes |
 | Step 4 timing QtTest build; no application executable build | 2026-12-27T13:32:36Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step4-timing-20261227`; working checkout `e49a32f43c730a4d40210039cfc1772cb92c1991` plus uncommitted test changes |
 | Step 4 tooling committed; Step 5 plan clarified (no build) | 2026-12-27 | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `c9c5c37e8cb54d8e6ab2aab55f16ac72ed14adbf` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | Working checkout `c9c5c37e8cb54d8e6ab2aab55f16ac72ed14adbf` plus uncommitted plan; no new build; Step 5 still unstarted |
+| Step 5 points 1/2 instrumented build; pinned application revisions | 2026-12-27T14:18:03Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-20261227`; tooling checkout `c926de0d30ddb12924c7be369e0dae08b8645fd0` plus uncommitted Step 5 files |
+| Step 5 production-overlay build attempt; Qt keyword conflict | 2026-12-27 | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-boundaries-20261227`; baseline failed; branch not reached |
+| Step 5 production-overlay build retry; pinned revisions | 2026-12-27 | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-boundaries2-20261227`; both built and passed startup |
+| Step 5 final instrumented build; pinned application revisions | 2026-12-27T15:29:51Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-final-20261227`; tooling checkout `496b204afb7208d464971295dbec0bd50579eca8` plus uncommitted Step 5 changes |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -863,7 +903,7 @@ full log was overwritten by the successful rerun; only the excerpt survives.
 The earlier adapter runs used two incorrect relative project paths that
 failed before compilation; the commands above use absolute paths instead.
 
-### Step 5: comparable executable instrumentation (not started)
+### Step 5: comparable executable instrumentation (complete)
 
 Implement only Step 5 in this turn. Its output is a reproducible build mode
 and calibration evidence, not the Step 6 matrix runner or a claim of
@@ -986,6 +1026,335 @@ machine-readable evidence here.
    added contention, or mark it unresolved. No Step 6 tooling or full matrix
    is required; record the commands, paths and blockers in this plan and
    mark Step 5 complete only once these criteria pass.
+
+#### Points 1/2 implementation and hand-off (2026-12-27)
+
+The [build helper](build.py) now accepts `--mode instrumented`. It creates
+new isolated checkouts, copies a root qmake wrapper and the probe files from
+the tooling checkout, validates SHA-256 hashes and rejects unexpected tracked
+or untracked checkout changes, and names the outputs `main-instrumented` and
+`branch-instrumented`. The wrapper includes the pinned revision's unchanged
+`Jamulus.pro`, then conditionally includes [probe.pri](probe.pri) for
+`CONFIG+=packet_loss_timing`. The clean command, names and selector remain
+unchanged. The smoke and loss scripts accept `--instrumented` explicitly.
+The manifest records application revisions separately from the tooling HEAD,
+working-tree status, overlay hashes, binaries, compiler, Qt and startup.
+Use a fresh build ID if overlay hashes change; a retry with a different
+overlay is rejected, not silently mixed.
+
+The shared [probe API](probe.h) compiles out without `PACKET_LOSS_TIMING`.
+With the instrumented build, `JAMULUS_PACKET_LOSS_PROBE` defaults to
+`disabled`; `probe-only` reads the monotonic clock and tracks callback
+intervals without recording, and `record` also stores samples. Only `record`
+increments `seen`/`retained`; disabled and probe-only do not provide expected
+callback counts. `callback` and `jack-callback` have separate previous-start
+state per endpoint; their first interval is zero. `get-data` and
+`receive-raw` always have interval zero. `overrun` compares duration with
+the supplied deadline; `interval_overrun` compares start-to-start interval
+with it separately. Recording
+requires `JAMULUS_PACKET_LOSS_PROBE_OUTPUT=/absolute/path/timing.jsonl`;
+the parent directory must exist and be writable. The recorder
+initialises before `main()`, preallocates a 262,144-slot bounded ring, and
+drains outside callbacks on a separate thread, plus at shutdown. Hot calls
+use atomic operations and the steady clock only; they perform no allocation,
+file I/O or logging. Ring overflow never blocks and increments separate
+sample and whole-callback drop counters; `dropped_callbacks` combines
+`callback` and `jack-callback`, while `seen` and `retained` are separate
+per probe. The matching
+`timing.jsonl.status.json` records completeness and per-probe seen/retained
+counts; `retained` counts acceptance into the ring, not proof of disk writes
+when an output failure is reported. Check completeness and the JSONL together.
+Overflow is also reported on stderr at shutdown. The API provides
+separate `callback`, `jack-callback`, `get-data` and `receive-raw` labels;
+the status is an integer (`-1` for unknown), with codec and context fields.
+Thread ID/mode and connected-client count are supplied by the caller; the
+probe does not discover them itself.
+The standalone [C++ test](probe_test.cpp) and [Python runner](test_probe.py)
+exercise disabled, probe-only, active recording, overflow, ring wrap,
+concurrent producers, deadlines and JSONL fields. They do not establish
+probe overhead or application callback timing. The concurrency test submits
+4,000 `get-data` samples from four threads to a direct recorder instance;
+it does not exercise the server's global mutex or channel mutex.
+
+Commands from the repository root:
+
+```sh
+python3 test/packet-loss-timing/build.py build --mode instrumented --build-id step5-20261227 --main bd8d053231096383f45b8700c796b5cc534de0b3 --branch 21f223aca84b787b179753817a9c7a8ffd6810d3 --jobs 2
+python3 test/packet-loss-timing/build.py check --build-id step5-20261227 --dummy-pipewire
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/smoke.py test/packet-loss-timing/loss.py test/packet-loss-timing/test_build.py test/packet-loss-timing/test_probe.py
+clang-format --dry-run --Werror test/packet-loss-timing/probe.h test/packet-loss-timing/probe.cpp test/packet-loss-timing/probe_test.cpp
+git diff --check
+```
+
+The build used Linux x86_64, GCC 15.2.0, Qt 6.11.2 and JACK 1.9.22;
+`-DPACKET_LOSS_TIMING` is the only added probe compiler flag. Build logs
+are `build/packet-loss-timing/runs/step5-20261227/{main,branch}-instrumented-build.log`;
+the manifest is in that directory. Binaries are
+`build/packet-loss-timing/bins/step5-20261227/{main,branch}-instrumented`.
+The build passed at `2026-12-27T14:22:43Z`; startup passed at
+`2026-12-27T14:23:17Z`. The focused suite passed 29 tests; the Python
+runner compiles the probe fixture twice with `-std=c++11 -O2 -Wall -Wextra
+-Werror -pthread`, with and without `-DPACKET_LOSS_TIMING`. The first
+compilation failed because standard-library includes had been placed inside
+the `PacketLossTiming` namespace; moving them above the namespace fixed it.
+The standalone Python runner now surfaces compiler output on failure.
+An early startup invocation while `branch-instrumented` was still compiling
+was rejected before starting either process; it did not create `startup.json`.
+The retry passed client and server startup for both instrumented binaries;
+`startup.json` and the manifest's `startup` field retain all four results.
+At this points 1/2 hand-off the probe had no production call sites;
+points 3–5 were implemented subsequently (see below). No clean executable
+was rebuilt or rerun in this points 1/2 turn; no connected instrumented
+smoke or loss run was performed then. The default-disabled instrumented
+build is not evidence of clean callback timing or of whole-endpoint acceptance.
+
+The manifest records these overlay hashes for this build:
+
+| Overlay target | SHA-256 |
+| --- | --- |
+| `packet-loss-timing.pro` | `de095a51e814ed3a53cd55d1aaa4be15d15c133d251851163f6aecf68e1a1eed` |
+| `test/packet-loss-timing/probe.pri` | `5fd0d187bcb9a39e22f3c88af40c7308fbc3d4cc98c09f8670bd49e0b76c0cd5` |
+| `test/packet-loss-timing/probe.h` | `f4e96be529195226d800dc191b7a4d35385ce0e788e3d1aecf7d25a2adf89f81` |
+| `test/packet-loss-timing/probe.cpp` | `8c8553413cb64527daa42332eab6452993876487ecdc25d9837a50a76455d5de` |
+
+#### Points 3–5 implementation and evidence (2026-12-27)
+
+The [production overlay](production.py) applies exactly three tracked source
+edits to each isolated pinned checkout: `src/client.cpp`, `src/server.cpp` and
+`src/sound/jack/sound.cpp`. The tracked edits are validated against the
+original revision and are not applied to the clean builds. The baseline's raw
+copy/zero-fill and branch's `ProcessRawAudio()` are preserved; the adjacent
+receive spans end immediately after `GetData()` and immediately after raw
+processing. `get-data` records the actual `EGetDataStat` and codec. The
+server's raw span is skipped for Opus and for disconnected channels. The
+outer JACK span includes the callback mutex and conversion; the application
+callback is separately labelled and is not added to it. Server `callback`
+includes global locking and both pool waits; separate `server-mutex` and
+`put-audio` spans measure timer and network-side global acquisition. The
+channel mutex remains inside `get-data`/`receive-raw`, not `server-mutex`.
+Server pool workers are labelled with a thread ID. JACK xrun callbacks are
+counted separately in the recorder status. The qmake wrapper removes the
+`-dirty` suffix caused by the explicit overlay; the application versions
+still contain their pinned short IDs and do not change the clean binaries.
+
+The recorder now publishes status by writing and closing a temporary file
+before renaming it to the status path. A prior regular status file is removed
+at recording startup so a failed publication cannot leave stale success.
+Status-write and publication failures are tested separately, including
+failure to open the temporary file and failure to rename it. The standalone
+fixture also tests JACK driver-error counting and a repeatable benchmark.
+
+The [calibration runner](calibration.py) runs, in order, standalone disabled,
+probe-only and recording modes; connected clean, instrumented-disabled,
+instrumented-probe-only and instrumented-record pairs; clean and recorded
+four-client contention; and, with `--loss`, a single loss in each direction
+on both instrumented revisions. The server is run at 64 samples (`-F`);
+contention uses `-T`. Client and server output paths are distinct, as are
+extra client paths. The external JACK helper captures frame starts and
+intervals; these are external scheduling diagnostics, not clean Jamulus
+callback durations. The runner verifies status completeness and expected
+whole-callback counts from external JACK starts (client) and timer cadence
+(server), plus signal and raw negotiation from the existing smoke/loss
+tooling. It retains raw samples and summaries, without implementing Step 6.
+
+For a run outside VS Code, use [calibrate.sh](calibrate.sh):
+
+```sh
+cd /home/peter/git/Jamulus-packet-loss-interpolation
+bash test/packet-loss-timing/calibrate.sh
+```
+
+It creates a unique `step5-calibration-<UTC>-<PID>` run ID, writes all
+stdout/stderr to `runner.log`, and emits nothing to the terminal. The
+outer status, raw samples and summaries are under
+`build/packet-loss-timing/runs/<run-id>/`. `runner.txt` records the ID and
+command; `exit.txt` is published on completion and contains the exit code
+and finish time. Exit 0 means the runner passed; 1 means it reported a
+failure; 2 means setup failed (for example, an existing explicit ID).
+An explicit ID is optional: `bash test/packet-loss-timing/calibrate.sh
+--run-id my-run`; `--duration 4` is also supported. The shell script
+continues subsequent scenarios after a callback-cadence mismatch so that
+both loss directions are still captured, but records the mismatch and exits
+non-zero. It does not suppress missing output, dropped samples or other
+failures. The earlier `step5-calibration-retry-20261227` is retained; its
+main server loss run recorded 4,772 callbacks where cadence predicted 4,773.
+The first manual wrapper attempt, `step5-calibration-manual-20261227`,
+failed at setup because the wrapper created the run directory and the
+Python runner rejected it as already existing; the wrapper now explicitly
+marks ownership so that only its parent process may reuse that directory.
+The failed attempt was removed before reusing that ID; the same ID was
+then rerun successfully outside VS Code. The successful evidence replaced
+the failed attempt at that ID; the failure is described here.
+The shell test uses a mocked Python process to verify zero stdout/stderr,
+log capture and exit-code propagation without competing with timing runs.
+
+Commands from the repository root:
+
+```sh
+python3 test/packet-loss-timing/build.py build --mode instrumented --build-id step5-final-20261227 --main bd8d053231096383f45b8700c796b5cc534de0b3 --branch 21f223aca84b787b179753817a9c7a8ffd6810d3 --jobs 2
+python3 test/packet-loss-timing/build.py check --build-id step5-final-20261227 --dummy-pipewire
+python3 test/packet-loss-timing/calibration.py --run-id step5-calibration-final2-20261227 --instrumented-build-id step5-final-20261227 --dummy-pipewire --duration 4 --loss
+python3 test/packet-loss-timing/calibration.py --run-id step5-calibration-final2-20261227 --instrumented-build-id step5-final-20261227 --summarise-existing
+./test/packet-loss-timing/calibrate.sh --run-id step5-calibration-manual-20261227
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/smoke.py test/packet-loss-timing/loss.py test/packet-loss-timing/production.py test/packet-loss-timing/calibration.py test/packet-loss-timing/test_build.py test/packet-loss-timing/test_probe.py test/packet-loss-timing/test_calibration.py
+clang-format --dry-run --Werror test/packet-loss-timing/probe.h test/packet-loss-timing/probe.cpp test/packet-loss-timing/probe_test.cpp
+shellcheck test/packet-loss-timing/calibrate.sh
+shfmt -d test/packet-loss-timing/calibrate.sh
+git diff --check
+```
+
+Earlier attempts are retained: `step5-boundaries-20261227` failed because Qt
+defines `slots` as a keyword; the probe member was renamed `ring`.
+`step5-boundaries2-20261227` then built and passed startup on both revisions.
+`step5-calibration-20261227` failed because the new outer runner did not
+forward PipeWire's private environment; forwarding it fixed the failure.
+`step5-calibration2-20261227` passed clean, disabled, probe-only, recorded
+and four-client contention pairs but stopped at loss because `schedule_id`
+had not been forwarded to the loss runner; that is fixed.
+`step5-calibration-final-20261227` passed those same modes but stopped at loss
+because both runners supplied `--frames`; the loss runner now avoids the
+duplicate flag. The complete run is `step5-calibration-final2-20261227`.
+
+The manual rerun `step5-calibration-manual-20261227` passed at
+`2026-12-27T16:30:23Z` (started `16:28:55Z`), exit 0, with all eight
+connected modes passing and no cadence mismatches. The outer `status.json`,
+per-pair `calibration.json`, raw timing and loss evidence are retained under
+`runs/step5-calibration-manual-20261227/`. No-loss external JACK p99
+intervals (clean/disabled/probe-only/record) were
+1,442,761/1,442,244/1,441,866/1,441,336 ns on `main` and
+1,449,928/1,380,211/1,388,244/1,448,027 ns on `branch`. The external
+maximum was 1.50–1.51 ms across those runs, versus approximately 21 ms in
+the earlier contention runs. The instrumented no-loss client callback
+p99/max was 11,808/85,582 ns (`main`) and 12,061/71,880 ns (`branch`);
+the server callback was 12,604/38,020 ns and 16,441/240,971 ns
+respectively. Four-client server callback p99/max was 366,843/505,812 ns
+(`main`) and 357,098/628,923 ns (`branch`); there were zero duration
+overruns in either revision. The raw receive p99/max was 138/4,100 ns
+and 413/4,764 ns; `get-data` was 740/21,336 ns and 739/24,875 ns.
+The matched single loss passed in both directions on both revisions
+(`main`: silence; `branch`: interpolation). Start-to-start intervals
+still exceeded the exact 1,333,333 ns deadline in many callbacks; this
+is recorded separately from duration. The 64-sample dummy-JACK run
+does not establish every-frame acceptance or clean whole-callback timing.
+
+The manual standalone benchmark retained all 16,384 recording samples.
+For disabled/probe-only/record, p99/p99.9/max per four-span cycle were
+32/41/344 ns, 178/181/335 ns and 324/554/3,499 ns. Explicit drain
+p99/max was 228/228 ns, 121/121 ns and 791,997/791,997 ns; recording
+finish was 70,728 ns. The drain runs outside callbacks. The manual no-loss
+client and server whole-callback counts matched cadence exactly (client
+application: 3,013 `main`, 3,012 `branch`; outer JACK: 3,136 each; server:
+3,169 `main`, 3,166 `branch`). The corresponding four-client server counts
+were 3,718 and 3,713. The `calibration.json` summaries report expected and
+observed counts, p99, p99.9, maximum and both duration and interval
+overruns for every populated probe; the JSONL retains individual samples.
+All recorded endpoint statuses were complete, with zero dropped callbacks
+and zero JACK xruns. All 16 pair teardown statuses were 0, including all
+extra contention clients. The loss runs verified 22 forwarded controls
+client-to-server and 44 server-to-client in each revision/direction.
+
+The manual run used the existing pinned clean build `step1-20261221` and
+final instrumented build `step5-final-20261227`; no clean executable was
+rebuilt. The tooling checkout was `496b204afb7208d464971295dbec0bd50579eca8`
+with uncommitted Step 5 changes. The final focused suite passed 35 tests;
+Pylint, clang-format, shellcheck, shfmt and `git diff --check` passed.
+The shell wrapper itself was exercised with a mocked process for silence
+and exit propagation, and with the real manual run for end-to-end capture.
+
+The earlier retry `step5-calibration-retry-20261227` ran at
+`16:01:08Z`–`16:02:23Z` and was stopped after failing the `main` server
+cadence check (4,772 observed, 4,773 predicted) in client-to-server loss;
+the status is retained and no subsequent loss direction ran there. The
+later manual run passed all scenarios. The earlier run's cause was not
+diagnosed; it does not establish a missing probe sample or a loss of audio.
+The shell runner's continuation option retains cadence failures and exits
+non-zero after later scenarios; it does not turn a mismatch into a pass.
+
+The final build passed at `2026-12-27T15:33:53Z`; all four startup checks
+passed at `15:44:43Z`. The earlier VS Code calibration passed at `15:47:44Z`.
+At `15:57Z` the user reported that the build/test box was under heavy
+network load; the outside-VS-Code manual rerun above was requested after
+that report.
+Do not use these numbers to attribute contention or deadline overruns to
+interpolation. The earlier run remains retained for comparison.
+The build manifest and startup are under `runs/step5-final-20261227/`;
+the standalone raw data, connected and contention logs, loss logs, probe
+JSONL and per-pair `calibration.json` are under
+`runs/step5-calibration-final2-20261227/`. The outer `status.json` records
+the command modes and clean comparison. Linux x86_64, GCC 15.2.0, Qt 6.11.2
+and JACK 1.9.22 were used; 64 samples are 1,333,333 ns at 48 kHz. The
+standalone benchmark used 4,096 cycles (four spans per cycle); recording
+retained all 16,384 samples. Its p99/p99.9/max cycle costs were
+33/43/171 ns disabled, 182/210/1,019,449 ns probe-only and
+399/689/94,744 ns recording. Explicit standalone drain p99/max was
+476/476 ns disabled, 356/356 ns probe-only and 907,458/907,458 ns recording;
+the latter is outside the timed callback, not an added hot-path duration.
+The recording finish was 126,188 ns. The outliers are retained, not hidden.
+
+Connected no-loss external JACK p99 intervals (clean/disabled/probe-only/
+record) were 1,388,143/1,392,402/1,389,166/1,391,140 ns on `main` and
+1,385,947/1,380,819/1,387,743/1,415,988 ns on `branch`. The clean p99.9
+was 1,414,880 ns on `main` and 1,513,268 ns on `branch`; recording was
+1,540,903 ns and 1,495,202 ns respectively. These are external helper
+starts, not clean Jamulus callback percentiles. The instrumented client
+`callback` p99/p99.9/max was 29,379/51,141/58,674 ns (`main`) and
+24,028/40,140/57,900 ns (`branch`); the outer JACK span was
+31,566/53,875/63,948 ns and 26,101/42,413/66,910 ns. The instrumented
+server callback was 32,749/92,027/773,189 ns and 27,464/127,962/293,750 ns
+respectively. There were no duration overruns in these no-loss runs.
+Start-to-start intervals did exceed the exact 1,333,333 ns deadline; they
+are separate from duration and are retained in each summary. The existing
+[Step 4 channel results](#timing-implementation-and-evidence-2026-12-27)
+remain the comparable clean channel boundary; they are not whole-callback
+evidence. No clean whole-callback percentiles are claimed.
+
+Four real clients, with server `-T`, exercised channel IDs 0–3 and distinct
+pool thread IDs. The instrumented server callback had 4 duration overruns
+on `main` (max 3,195,175 ns) and 6 on `branch` (max 5,592,462 ns). The
+separate `put-audio` global-mutex wait had one overrun on `main` (max
+1,481,206 ns) and none on `branch` (max 985,924 ns). The timer-side
+`server-mutex` maxima were 515,360 and 576 ns respectively. The `get-data`
+channel-mutex maxima were 120,096 ns (`main`) and 43,203 ns (`branch`);
+raw processing maxima were 25,516 ns and 5,534 ns. The cause of the whole
+server tails remains unresolved; both revisions exceeded the deadline and
+the raw spans do not explain those tails. These short dummy-JACK diagnostic
+runs do not establish whole-endpoint acceptance or attribute the difference
+to interpolation. The external helper also recorded large startup tails in
+both clean and instrumented contention runs; its maxima were approximately
+21 ms and are not Jamulus callback durations.
+
+Matched single loss 42 passed in each direction on both revisions. The
+baseline matched silence; the branch matched interpolation. The recorder
+status was complete for every connected instrumented endpoint, including
+the loss and contention runs. Expected/observed cadence matched for every
+whole callback; the server-to-client `main` loss run had one extra external
+JACK edge frame (4,664 external versus 4,663 application callbacks). That
+boundary-alignment difference is recorded explicitly, not treated as a lost
+application callback; the recorder's seen/retained counts and cadence
+matched exactly. No JACK xrun was observed. The 128-sample connected cycle,
+other platforms and real devices were not exercised in Step 5.
+
+Point 5 is complete as a diagnostic hand-off, not as whole-endpoint
+acceptance or as Step 6. The remaining limits are: the external helper
+cannot measure clean Jamulus callback duration; the 128-sample connected
+cycle, mixed raw/Opus executable control, real devices and other platforms
+were not run; no CPU/RAM/host resource series was recorded (the matrix
+specification requires it later); and the short dummy-JACK calibration is
+not a worst-case or every-frame acceptance test. The next work is Step 6,
+not another Step 5 implementation turn.
+
+The final manifest records these overlay hashes (the earlier table above
+describes only the original points 1/2 build):
+
+| Overlay target | SHA-256 |
+| --- | --- |
+| `packet-loss-timing.pro` | `ae7e1ca367ee4d76842d3b073daabbfe1682a2e1b7b786343463b53273eb2d4f` |
+| `test/packet-loss-timing/probe.pri` | `5fd0d187bcb9a39e22f3c88af40c7308fbc3d4cc98c09f8670bd49e0b76c0cd5` |
+| `test/packet-loss-timing/probe.h` | `6cd52927cfb13cebd44ec1290ac3e9f406f7fc0a1d3ac6fd3d79f95774de0846` |
+| `test/packet-loss-timing/probe.cpp` | `f57df66b59a3a910c644589323a8e7a92e69f3f3535c9f0c7911488e50d44ccc` |
+| `test/packet-loss-timing/production.py` | `a2a4da8776ec7e5125d680588f33eb748a3130c897b5841a83958b93bc8c986f` |
 
 ## C. Deterministic loss and timing cases
 
@@ -1217,8 +1586,8 @@ build/packet-loss-timing/
 
 The implementation should add build/run tooling and timing tests alongside
 this document, and record reproducible commands and evidence when it runs.
-Step 4 channel timings exist; no whole-endpoint or executable-matrix timing
-measurements are claimed.
+Step 4 channel timings and Step 5 diagnostic whole-endpoint measurements
+exist. No executable-matrix timing or whole-endpoint acceptance is claimed.
 
 ### Other outstanding PR review finding
 

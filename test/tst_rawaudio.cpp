@@ -9,48 +9,379 @@
 \******************************************************************************/
 
 #include <QtTest>
+#include <QFile>
+#include <QTextStream>
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#include <vector>
 #include "channel.h"
+#include "rawaudio_receive.h"
 
 class CRawAudioChannel : public CChannel
 {
 public:
-    CRawAudioChannel ( const int iNumSamples, const int iNumCh ) : CChannel ( false ), iBytes ( iNumSamples * iNumCh * sizeof ( int16_t ) )
+    CRawAudioChannel ( const int iNumSamples, const int iNumCh, const bool bUseSequence = true, const int iJitterFrames = 4 ) :
+        CChannel ( false ),
+        iBytes ( iNumSamples * iNumCh * sizeof ( int16_t ) ),
+        iSamples ( iNumSamples ),
+        iChannels ( iNumCh ),
+        bSequence ( bUseSequence ),
+        vecbyReceive ( iBytes ),
+        vecbyPacket ( iBytes + 1 )
     {
-        iCeltNumCodedBytes = iBytes;
-        SockBuf.Init ( iBytes, 4, true );
+        iCeltNumCodedBytes     = iBytes;
+        iAudioFrameSizeSamples = iNumSamples;
+        bDoAutoSockBufSize     = false;
+        SockBuf.Init ( iBytes, iJitterFrames, bUseSequence );
         ResetTimeOutCounter();
     }
 
     bool Put ( const int16_t* psFrame, const uint8_t iSequence )
     {
-        CVector<uint8_t> vecbyPacket ( iBytes + 1 );
         memcpy ( &vecbyPacket[0], psFrame, iBytes );
-        vecbyPacket[iBytes] = iSequence;
-        return SockBuf.Put ( vecbyPacket, iBytes + 1 );
+        if ( bSequence )
+        {
+            vecbyPacket[iBytes] = iSequence;
+        }
+        return SockBuf.Put ( vecbyPacket, iBytes + ( bSequence ? 1 : 0 ) );
     }
 
     bool Get ( int16_t* psFrame )
     {
-        CVector<uint8_t> vecbyFrame ( iBytes );
-        const bool       bOk = GetData ( vecbyFrame, iBytes ) == GS_BUFFER_OK;
+        const bool bOk = GetData ( vecbyReceive, iBytes ) == GS_BUFFER_OK;
 
         if ( bOk )
         {
-            memcpy ( psFrame, &vecbyFrame[0], iBytes );
+            memcpy ( psFrame, &vecbyReceive[0], iBytes );
         }
 
         return bOk;
     }
 
+    EGetDataStat Receive ( int16_t* psFrame ) { return GetRawAudio ( *this, vecbyReceive, psFrame, iSamples, iChannels ); }
+
+    void Advance ( const int iFrames )
+    {
+        for ( int i = 0; i < iFrames; i++ )
+        {
+            GetData ( vecbyReceive, iBytes );
+        }
+        ResetTimeOutCounter();
+    }
+
 private:
-    int iBytes;
+    int              iBytes;
+    int              iSamples;
+    int              iChannels;
+    bool             bSequence;
+    CVector<uint8_t> vecbyReceive;
+    CVector<uint8_t> vecbyPacket;
 };
+
+enum ETimingCase
+{
+    TIMING_NO_LOSS,
+    TIMING_SINGLE_BUFFERED,
+    TIMING_SINGLE_UNAVAILABLE,
+    TIMING_ALTERNATING,
+    TIMING_BURST_2,
+    TIMING_BURST_3,
+    TIMING_BURST_5,
+    TIMING_SUSTAINED,
+    TIMING_SIMULTANEOUS,
+    TIMING_REORDER_DELAY_WRAP,
+    TIMING_NEAR_EMPTY,
+    TIMING_FULL,
+    TIMING_LEGACY
+};
+
+constexpr int iTimingWarmup = 128;
+constexpr int iTimingCount  = 1024;
+constexpr int iTimingPeriod = 16;
+constexpr int iTimingJitter = 4;
+
+struct STimingCase
+{
+    ETimingCase eCase;
+    const char* strName;
+};
+
+const STimingCase TimingCases[] = { { TIMING_NO_LOSS, "no-loss" },
+                                    { TIMING_SINGLE_BUFFERED, "single-buffered" },
+                                    { TIMING_SINGLE_UNAVAILABLE, "single-unavailable" },
+                                    { TIMING_ALTERNATING, "alternating" },
+                                    { TIMING_BURST_2, "burst-2" },
+                                    { TIMING_BURST_3, "burst-3" },
+                                    { TIMING_BURST_5, "burst-5" },
+                                    { TIMING_SUSTAINED, "sustained" },
+                                    { TIMING_SIMULTANEOUS, "simultaneous" },
+                                    { TIMING_REORDER_DELAY_WRAP, "reorder-delay-wrap" },
+                                    { TIMING_NEAR_EMPTY, "near-empty" },
+                                    { TIMING_FULL, "full" },
+                                    { TIMING_LEGACY, "legacy" } };
+
+int TimingPattern ( const int iFrame, const int iClient, const int iCh )
+{
+    const int iValue = ( ( iFrame % 4 < 2 ) ? 1200 : 6000 ) + iClient * 100;
+    return iCh == 0 ? iValue : -2 * iValue;
+}
+
+bool TimingLegacy ( const ETimingCase eCase ) { return eCase == TIMING_FULL || eCase == TIMING_LEGACY; }
+
+int TimingClients ( const ETimingCase eCase ) { return eCase == TIMING_SIMULTANEOUS ? 4 : 1; }
+
+int TimingLosses ( const ETimingCase eCase )
+{
+    switch ( eCase )
+    {
+    case TIMING_SINGLE_BUFFERED:
+    case TIMING_SINGLE_UNAVAILABLE:
+        return 1;
+    case TIMING_ALTERNATING:
+        return 7;
+    case TIMING_BURST_2:
+        return 2;
+    case TIMING_BURST_3:
+    case TIMING_SIMULTANEOUS:
+    case TIMING_LEGACY:
+        return 3;
+    case TIMING_BURST_5:
+        return 5;
+    case TIMING_SUSTAINED:
+        return 12;
+    case TIMING_REORDER_DELAY_WRAP:
+        return 2;
+    default:
+        return 0;
+    }
+}
+
+int TimingLookAhead ( const ETimingCase eCase )
+{
+    switch ( eCase )
+    {
+    case TIMING_ALTERNATING:
+        return 7;
+    case TIMING_SINGLE_BUFFERED:
+    case TIMING_BURST_2:
+    case TIMING_BURST_3:
+    case TIMING_BURST_5:
+    case TIMING_SUSTAINED:
+    case TIMING_SIMULTANEOUS:
+    case TIMING_REORDER_DELAY_WRAP:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+struct STimingEvent
+{
+    int  iFrame;
+    bool bPresent;
+    bool bNextBuffered;
+};
+
+class CTimingChannel
+{
+public:
+    CTimingChannel ( const ETimingCase eCase, const int iNumSamples, const int iNumCh, const int iClient ) :
+        Channel ( iNumSamples, iNumCh, !TimingLegacy ( eCase ), iTimingJitter ),
+        eCase ( eCase ),
+        iClient ( iClient ),
+        iNumSamples ( iNumSamples ),
+        iNumCh ( iNumCh ),
+        iGetFrame ( eCase == TIMING_REORDER_DELAY_WRAP ? 254 : 0 ),
+        iQueuedThrough ( iGetFrame - 1 ),
+        bFullPutRejected ( false ),
+        bPrepared ( true ),
+        vecsOutput ( iNumSamples * iNumCh ),
+        vecsPacket ( iNumSamples * iNumCh )
+    {
+        if ( eCase == TIMING_REORDER_DELAY_WRAP )
+        {
+            Channel.Advance ( iGetFrame );
+        }
+    }
+
+    STimingEvent Prepare ( const int iFrame )
+    {
+        const int    iPhase = iFrame % iTimingPeriod;
+        STimingEvent Event  = { iGetFrame, true, false };
+
+        if ( eCase == TIMING_SINGLE_BUFFERED || eCase == TIMING_SINGLE_UNAVAILABLE )
+        {
+            Event.bPresent      = iPhase != 1;
+            Event.bNextBuffered = ( eCase == TIMING_SINGLE_BUFFERED && iPhase == 1 );
+        }
+        else if ( eCase == TIMING_ALTERNATING )
+        {
+            Event.bPresent      = ( iPhase % 2 == 0 || iPhase == 15 );
+            Event.bNextBuffered = !Event.bPresent;
+        }
+        else if ( eCase == TIMING_BURST_2 || eCase == TIMING_BURST_3 || eCase == TIMING_BURST_5 || eCase == TIMING_SIMULTANEOUS )
+        {
+            const int iBurst    = eCase == TIMING_BURST_2 ? 2 : ( eCase == TIMING_BURST_5 ? 5 : 3 );
+            Event.bPresent      = ( iPhase < 1 || iPhase > iBurst );
+            Event.bNextBuffered = ( iPhase == iBurst );
+        }
+        else if ( eCase == TIMING_SUSTAINED )
+        {
+            Event.bPresent      = ( iPhase < 1 || iPhase > 12 );
+            Event.bNextBuffered = ( iPhase == 12 );
+        }
+        else if ( eCase == TIMING_LEGACY )
+        {
+            Event.bPresent = ( iPhase != 1 && iPhase != 5 && iPhase != 9 );
+        }
+        else if ( eCase == TIMING_REORDER_DELAY_WRAP )
+        {
+            if ( iPhase == 1 )
+            {
+                Event.bPresent      = false;
+                Event.bNextBuffered = true;
+                Put ( iGetFrame + 1 );
+            }
+            else if ( iPhase == 2 )
+            {
+                Event.iFrame = iGetFrame - 1;
+                Put ( Event.iFrame );
+            }
+            else if ( iPhase == 3 )
+            {
+                // Moving the window backwards for the delayed frame invalidates the earlier queued frame.
+                Event.bPresent = false;
+            }
+        }
+        else if ( eCase == TIMING_FULL )
+        {
+            if ( iFrame == 0 )
+            {
+                for ( int i = 0; i < iTimingJitter; i++ )
+                {
+                    Put ( iGetFrame + i );
+                }
+                bFullPutRejected = !Channel.Put ( &vecsPacket[0], 99 );
+            }
+            else
+            {
+                Put ( iGetFrame + iTimingJitter - 1 );
+            }
+        }
+
+        if ( Event.bNextBuffered && eCase != TIMING_REORDER_DELAY_WRAP )
+        {
+            Put ( iGetFrame + 1 );
+        }
+        if ( Event.bPresent && iGetFrame > iQueuedThrough && eCase != TIMING_REORDER_DELAY_WRAP && eCase != TIMING_FULL )
+        {
+            Put ( iGetFrame );
+        }
+        if ( eCase == TIMING_REORDER_DELAY_WRAP && iPhase > 2 && iGetFrame > iQueuedThrough )
+        {
+            Put ( iGetFrame );
+        }
+        if ( eCase == TIMING_REORDER_DELAY_WRAP && iPhase == 0 )
+        {
+            Put ( iGetFrame );
+        }
+        return Event;
+    }
+
+    EGetDataStat Receive() { return Channel.Receive ( &vecsOutput[0] ); }
+
+    void Advance ( const int iFrame )
+    {
+        if ( eCase != TIMING_REORDER_DELAY_WRAP || iFrame % iTimingPeriod != 2 )
+        {
+            iGetFrame++;
+        }
+    }
+
+    bool Matches ( const STimingEvent& Event ) const
+    {
+        for ( int i = 0; i < iNumSamples; i++ )
+        {
+            for ( int iCh = 0; iCh < iNumCh; iCh++ )
+            {
+                int iExpected = TimingPattern ( Event.iFrame, iClient, iCh );
+                if ( !Event.bPresent )
+                {
+#ifdef RAWAUDIO_BASELINE
+                    iExpected = 0;
+#else
+                    const int iFrom = TimingPattern ( Event.iFrame - 1, iClient, iCh );
+                    const int iTo   = Event.bNextBuffered ? TimingPattern ( Event.iFrame + 1, iClient, iCh ) : 0;
+                    iExpected       = ( iFrom * ( iNumSamples - i ) + iTo * ( i + 1 ) ) / ( iNumSamples + 1 );
+#endif
+                }
+                if ( vecsOutput[i * iNumCh + iCh] != iExpected )
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    CRawAudioChannel Channel;
+    ETimingCase      eCase;
+    int              iClient;
+    int              iNumSamples;
+    int              iNumCh;
+    int              iGetFrame;
+    int              iQueuedThrough;
+    bool             bFullPutRejected;
+    bool             bPrepared;
+    CVector<int16_t> vecsOutput;
+    CVector<int16_t> vecsPacket;
+
+private:
+    void Put ( const int iFrame )
+    {
+        for ( int i = 0; i < iNumSamples; i++ )
+        {
+            for ( int iCh = 0; iCh < iNumCh; iCh++ )
+            {
+                vecsPacket[i * iNumCh + iCh] = static_cast<int16_t> ( TimingPattern ( iFrame, iClient, iCh ) );
+            }
+        }
+        bPrepared &= Channel.Put ( &vecsPacket[0], static_cast<uint8_t> ( iFrame ) );
+        if ( iFrame > iQueuedThrough )
+        {
+            iQueuedThrough = iFrame;
+        }
+    }
+};
+
+struct STimingSample
+{
+    qint64 iTimestamp;
+    qint64 iDuration;
+    int    iFrame;
+    int    iSequence;
+    int    iClient;
+    bool   bPresent;
+    bool   bNextBuffered;
+};
+
+qint64 TimingPercentile ( std::vector<qint64>& vecSamples, const int iNumerator, const int iDenominator )
+{
+    return vecSamples[( static_cast<int> ( vecSamples.size() ) * iNumerator + iDenominator - 1 ) / iDenominator - 1];
+}
 
 class CTestRawAudio : public QObject
 {
     Q_OBJECT
 
 private slots:
+    void ReceiveCopiesRawData();
+    void ReceiveMissingFrame();
+    void ReceiveWithoutSequenceNumbers();
+    void Timing_data();
+    void Timing();
+#ifndef RAWAUDIO_BASELINE
     void InterpolateMono();
     void InterpolateStereo();
     void InterpolateFrameSizes();
@@ -59,8 +390,291 @@ private slots:
     void ResetRawHistory();
     void PeekNextFrame();
     void PeekWithoutSequenceNumbers();
+#endif
 };
 
+void CTestRawAudio::ReceiveCopiesRawData()
+{
+    for ( int iNumCh = 1; iNumCh <= 2; iNumCh++ )
+    {
+        for ( int iNumSamples : { SYSTEM_FRAME_SIZE_SAMPLES, DOUBLE_SYSTEM_FRAME_SIZE_SAMPLES } )
+        {
+            CRawAudioChannel Channel ( iNumSamples, iNumCh );
+            CVector<int16_t> vecsFrame ( iNumSamples * iNumCh, -1 );
+            CVector<int16_t> vecsPacket ( iNumSamples * iNumCh );
+
+            for ( int i = 0; i < vecsPacket.Size(); i++ )
+            {
+                vecsPacket[i] = static_cast<int16_t> ( i - 100 );
+            }
+
+            QVERIFY ( Channel.Put ( &vecsPacket[0], 0 ) );
+            QCOMPARE ( Channel.Receive ( &vecsFrame[0] ), GS_BUFFER_OK );
+            QVERIFY ( Channel.IsConnected() );
+            QVERIFY ( memcmp ( &vecsFrame[0], &vecsPacket[0], iNumSamples * iNumCh * sizeof ( int16_t ) ) == 0 );
+        }
+    }
+}
+
+void CTestRawAudio::ReceiveMissingFrame()
+{
+    for ( int iNumCh = 1; iNumCh <= 2; iNumCh++ )
+    {
+        for ( int iNumSamples : { SYSTEM_FRAME_SIZE_SAMPLES, DOUBLE_SYSTEM_FRAME_SIZE_SAMPLES } )
+        {
+            for ( bool bNextBuffered : { false, true } )
+            {
+                CRawAudioChannel Channel ( iNumSamples, iNumCh );
+                CVector<int16_t> vecsFrame ( iNumSamples * iNumCh, -1 );
+                CVector<int16_t> vecsPrevious ( iNumSamples * iNumCh );
+                CVector<int16_t> vecsNext ( iNumSamples * iNumCh );
+
+                for ( int iCh = 0; iCh < iNumCh; iCh++ )
+                {
+                    for ( int i = 0; i < iNumSamples; i++ )
+                    {
+                        vecsPrevious[i * iNumCh + iCh] = ( iCh == 0 ) ? 1200 : -2400;
+                        vecsNext[i * iNumCh + iCh]     = ( iCh == 0 ) ? 6000 : -12000;
+                    }
+                }
+
+                QVERIFY ( Channel.Put ( &vecsPrevious[0], 0 ) );
+                QCOMPARE ( Channel.Receive ( &vecsFrame[0] ), GS_BUFFER_OK );
+                if ( bNextBuffered )
+                {
+                    QVERIFY ( Channel.Put ( &vecsNext[0], 2 ) );
+                }
+                QCOMPARE ( Channel.Receive ( &vecsFrame[0] ), GS_BUFFER_UNDERRUN );
+                QVERIFY ( Channel.IsConnected() );
+
+                for ( int iCh = 0; iCh < iNumCh; iCh++ )
+                {
+                    for ( int i = 0; i < iNumSamples; i++ )
+                    {
+#ifdef RAWAUDIO_BASELINE
+                        QCOMPARE ( vecsFrame[i * iNumCh + iCh], int16_t ( 0 ) );
+#else
+                        const int iFrom = ( iCh == 0 ) ? 1200 : -2400;
+                        const int iTo   = bNextBuffered ? ( ( iCh == 0 ) ? 6000 : -12000 ) : 0;
+                        QCOMPARE ( vecsFrame[i * iNumCh + iCh], int16_t ( ( iFrom * ( iNumSamples - i ) + iTo * ( i + 1 ) ) / ( iNumSamples + 1 ) ) );
+#endif
+                    }
+                }
+
+                if ( bNextBuffered )
+                {
+                    QCOMPARE ( Channel.Receive ( &vecsFrame[0] ), GS_BUFFER_OK );
+                    QVERIFY ( memcmp ( &vecsFrame[0], &vecsNext[0], iNumSamples * iNumCh * sizeof ( int16_t ) ) == 0 );
+                }
+                else
+                {
+                    QCOMPARE ( Channel.Receive ( &vecsFrame[0] ), GS_BUFFER_UNDERRUN );
+                }
+            }
+        }
+    }
+}
+
+void CTestRawAudio::ReceiveWithoutSequenceNumbers()
+{
+    for ( int iNumCh = 1; iNumCh <= 2; iNumCh++ )
+    {
+        for ( int iNumSamples : { SYSTEM_FRAME_SIZE_SAMPLES, DOUBLE_SYSTEM_FRAME_SIZE_SAMPLES } )
+        {
+            CRawAudioChannel Channel ( iNumSamples, iNumCh, false );
+            CVector<int16_t> vecsFrame ( iNumSamples * iNumCh, -1 );
+            CVector<int16_t> vecsPacket ( iNumSamples * iNumCh, 1200 );
+
+            QVERIFY ( Channel.Put ( &vecsPacket[0], 0 ) );
+            QCOMPARE ( Channel.Receive ( &vecsFrame[0] ), GS_BUFFER_OK );
+            QCOMPARE ( Channel.Receive ( &vecsFrame[0] ), GS_BUFFER_UNDERRUN );
+            QVERIFY ( Channel.IsConnected() );
+
+            for ( int i = 0; i < iNumSamples; i++ )
+            {
+                for ( int iCh = 0; iCh < iNumCh; iCh++ )
+                {
+#ifdef RAWAUDIO_BASELINE
+                    QCOMPARE ( vecsFrame[i * iNumCh + iCh], int16_t ( 0 ) );
+#else
+                    QCOMPARE ( vecsFrame[i * iNumCh + iCh], int16_t ( 1200 * ( iNumSamples - i ) / ( iNumSamples + 1 ) ) );
+#endif
+                }
+            }
+
+            QVERIFY ( Channel.Put ( &vecsPacket[0], 1 ) );
+            QCOMPARE ( Channel.Receive ( &vecsFrame[0] ), GS_BUFFER_OK );
+            QVERIFY ( memcmp ( &vecsFrame[0], &vecsPacket[0], iNumSamples * iNumCh * sizeof ( int16_t ) ) == 0 );
+        }
+    }
+}
+
+void CTestRawAudio::Timing_data()
+{
+    QTest::addColumn<int> ( "scenario" );
+    QTest::addColumn<int> ( "samples" );
+    QTest::addColumn<int> ( "channels" );
+
+    for ( const STimingCase& Case : TimingCases )
+    {
+        for ( int iNumSamples : { SYSTEM_FRAME_SIZE_SAMPLES, DOUBLE_SYSTEM_FRAME_SIZE_SAMPLES } )
+        {
+            for ( int iNumCh = 1; iNumCh <= 2; iNumCh++ )
+            {
+                const QString strName = QString ( "%1-%2-%3" ).arg ( Case.strName ).arg ( iNumSamples ).arg ( iNumCh );
+                QTest::newRow ( strName.toUtf8().constData() ) << static_cast<int> ( Case.eCase ) << iNumSamples << iNumCh;
+            }
+        }
+    }
+}
+
+void CTestRawAudio::Timing()
+{
+    QFETCH ( int, scenario );
+    QFETCH ( int, samples );
+    QFETCH ( int, channels );
+
+    const ETimingCase eCase     = static_cast<ETimingCase> ( scenario );
+    const int         iClients  = TimingClients ( eCase );
+    const qint64      iDeadline = static_cast<qint64> ( samples ) * 1000000000 / SYSTEM_SAMPLE_RATE_HZ;
+    const int         iTotal    = iTimingWarmup + iTimingCount;
+    const QString     strName   = TimingCases[scenario].strName;
+    const QString     strPath   = QString ( "rawaudio-timing-%1-%2-%3.jsonl" ).arg ( strName ).arg ( samples ).arg ( channels );
+    std::vector<std::unique_ptr<CTimingChannel>> vecChannels;
+    std::vector<STimingSample>                   vecSamples ( iTimingCount * iClients );
+    std::vector<EGetDataStat>                    vecStatuses ( iTotal * iClients );
+    std::vector<bool>                            vecExpected ( iTotal * iClients );
+    std::vector<qint64>                          vecDurations ( iTimingCount * iClients );
+    bool                                         bConnected = true;
+    bool                                         bOccupancy = true;
+
+    for ( int iClient = 0; iClient < iClients; iClient++ )
+    {
+        vecChannels.emplace_back ( new CTimingChannel ( eCase, samples, channels, iClient ) );
+    }
+
+    for ( int iFrame = 0; iFrame < iTotal; iFrame++ )
+    {
+        STimingEvent Events[4];
+        for ( int iClient = 0; iClient < iClients; iClient++ )
+        {
+            Events[iClient] = vecChannels[iClient]->Prepare ( iFrame );
+            if ( eCase == TIMING_NEAR_EMPTY || eCase == TIMING_FULL )
+            {
+                const int iExpected = eCase == TIMING_NEAR_EMPTY ? 1 : iTimingJitter;
+                bOccupancy &= ( vecChannels[iClient]->iQueuedThrough - vecChannels[iClient]->iGetFrame + 1 == iExpected );
+            }
+        }
+
+        for ( int iClient = 0; iClient < iClients; iClient++ )
+        {
+            CTimingChannel& Channel = *vecChannels[iClient];
+            const int       iIndex  = iFrame * iClients + iClient;
+            EGetDataStat    eStatus;
+            if ( iFrame < iTimingWarmup )
+            {
+                eStatus = Channel.Receive();
+            }
+            else
+            {
+                const auto Start      = std::chrono::steady_clock::now();
+                eStatus               = Channel.Receive();
+                const auto End        = std::chrono::steady_clock::now();
+                const int  iSample    = ( iFrame - iTimingWarmup ) * iClients + iClient;
+                const auto iDuration  = std::chrono::duration_cast<std::chrono::nanoseconds> ( End - Start ).count();
+                vecSamples[iSample]   = { std::chrono::duration_cast<std::chrono::nanoseconds> ( Start.time_since_epoch() ).count(),
+                                          iDuration,
+                                          iFrame,
+                                          Events[iClient].iFrame,
+                                          iClient,
+                                          Events[iClient].bPresent,
+                                          Events[iClient].bNextBuffered };
+                vecDurations[iSample] = iDuration;
+            }
+            vecStatuses[iIndex] = eStatus;
+            vecExpected[iIndex] = Events[iClient].bPresent;
+            bConnected &= Channel.Channel.IsConnected();
+
+            if ( iFrame == 1 || ( eCase == TIMING_REORDER_DELAY_WRAP && iFrame == 3 ) || iFrame == iTotal - 1 )
+            {
+                QVERIFY ( Channel.Matches ( Events[iClient] ) );
+            }
+        }
+        for ( int iClient = 0; iClient < iClients; iClient++ )
+        {
+            vecChannels[iClient]->Advance ( iFrame );
+        }
+    }
+
+    QVERIFY ( bConnected );
+    QVERIFY ( bOccupancy );
+    for ( int iClient = 0; iClient < iClients; iClient++ )
+    {
+        QVERIFY ( vecChannels[iClient]->bPrepared );
+        if ( eCase == TIMING_FULL )
+        {
+            QVERIFY ( vecChannels[iClient]->bFullPutRejected );
+        }
+    }
+    int iPresent   = 0;
+    int iMissing   = 0;
+    int iLookAhead = 0;
+    for ( int i = 0; i < iTotal * iClients; i++ )
+    {
+        QCOMPARE ( vecStatuses[i], vecExpected[i] ? GS_BUFFER_OK : GS_BUFFER_UNDERRUN );
+        if ( i >= iTimingWarmup * iClients )
+        {
+            iPresent += vecExpected[i] ? 1 : 0;
+            iMissing += vecExpected[i] ? 0 : 1;
+        }
+    }
+    for ( const STimingSample& Sample : vecSamples )
+    {
+        iLookAhead += Sample.bNextBuffered ? 1 : 0;
+    }
+    QCOMPARE ( iMissing, iTimingCount / iTimingPeriod * TimingLosses ( eCase ) * iClients );
+    QCOMPARE ( iLookAhead, iTimingCount / iTimingPeriod * TimingLookAhead ( eCase ) * iClients );
+
+    QFile File ( strPath );
+    QVERIFY2 ( File.open ( QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text ), qPrintable ( File.errorString() ) );
+    QTextStream Output ( &File );
+    for ( const STimingSample& Sample : vecSamples )
+    {
+        Output << "{\"timestamp_ns\":" << Sample.iTimestamp << ",\"duration_ns\":" << Sample.iDuration << ",\"deadline_ns\":" << iDeadline
+               << ",\"overrun\":" << ( Sample.iDuration > iDeadline ? "true" : "false" ) << ",\"case\":\"" << strName
+               << "\",\"network_frame_samples\":" << samples << ",\"audio_channels\":" << channels << ",\"jitter_frames\":" << iTimingJitter
+               << ",\"client\":" << Sample.iClient << ",\"frame\":" << Sample.iFrame << ",\"sequence\":" << ( Sample.iSequence & 255 )
+               << ",\"status\":\"" << ( Sample.bPresent ? "ok" : "underrun" )
+               << "\",\"next_buffered\":" << ( Sample.bNextBuffered ? "true" : "false" ) << "}\n";
+    }
+    Output.flush();
+    QCOMPARE ( File.error(), QFileDevice::NoError );
+    File.close();
+
+    std::sort ( vecDurations.begin(), vecDurations.end() );
+    const int iOverruns = static_cast<int> (
+        std::count_if ( vecDurations.begin(), vecDurations.end(), [iDeadline] ( const qint64 iValue ) { return iValue > iDeadline; } ) );
+    qInfo().noquote() << QString ( "timing case=%1 samples=%2 channels=%3 clients=%4 jitter=%5 warmup=%6 count=%7 present=%8 missing=%9 "
+                                   "look_ahead=%10 deadline_ns=%11 p99_ns=%12 p99.9_ns=%13 max_ns=%14 overruns=%15 file=%16" )
+                             .arg ( strName )
+                             .arg ( samples )
+                             .arg ( channels )
+                             .arg ( iClients )
+                             .arg ( iTimingJitter )
+                             .arg ( iTimingWarmup )
+                             .arg ( vecDurations.size() )
+                             .arg ( iPresent )
+                             .arg ( iMissing )
+                             .arg ( iLookAhead )
+                             .arg ( iDeadline )
+                             .arg ( TimingPercentile ( vecDurations, 99, 100 ) )
+                             .arg ( TimingPercentile ( vecDurations, 999, 1000 ) )
+                             .arg ( vecDurations.back() )
+                             .arg ( iOverruns )
+                             .arg ( strPath );
+}
+
+#ifndef RAWAUDIO_BASELINE
 void CTestRawAudio::InterpolateMono()
 {
     CRawAudioChannel Channel ( 3, 1 );
@@ -272,6 +886,7 @@ void CTestRawAudio::PeekWithoutSequenceNumbers()
     Sim.Init ( 2, 3, true );
     QVERIFY ( !Sim.PeekNextValid ( pbyData ) );
 }
+#endif
 
 QTEST_GUILESS_MAIN ( CTestRawAudio )
 

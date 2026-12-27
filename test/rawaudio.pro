@@ -6,6 +6,8 @@
 # Build and run from the repository root:
 #   mkdir -p build/rawaudio-test && cd build/rawaudio-test
 #   qmake ../../test/rawaudio.pro && make -j2 && ./rawaudio-test
+# For the pinned baseline without ProcessRawAudio(), overlay the test files and
+# add CONFIG+=rawaudio_baseline to qmake to select its test-only adapter.
 
 TARGET = rawaudio-test
 TEMPLATE = app
@@ -17,6 +19,7 @@ QT += network testlib
 QT -= gui
 
 DEFINES += APP_VERSION=\\\"unittest\\\" SERVER_ONLY HEADLESS NO_JSON_RPC HAVE_STDINT_H
+rawaudio_baseline: DEFINES += RAWAUDIO_BASELINE
 
 # The channel's unused send path needs the socket, not these tests.
 unix {
@@ -44,7 +47,8 @@ INCLUDEPATH += ../src
 HEADERS += ../src/buffer.h \
     ../src/channel.h \
     ../src/protocol.h \
-    ../src/util.h
+    ../src/util.h \
+    rawaudio_receive.h
 
 SOURCES += ../src/buffer.cpp \
     ../src/channel.cpp \

@@ -8,8 +8,8 @@ Licensed under AGPL 3.0 or any later version. See COPYING for details.
 
 This directory is reserved for tooling and evidence to assess worst-case timing
 for raw-audio packet-loss interpolation on `packet-loss-interpolation`. It
-contains build, smoke and loss tooling; the timing tools described below are
-not implemented here.
+contains build, smoke, loss and channel-level timing tooling; the executable
+timing tools described below are not implemented here.
 Implement and verify **one numbered step per turn**,
 unless a step explicitly says it can be run in parallel. An agent should not
 start the next step after completing its assigned step.
@@ -49,8 +49,9 @@ start the next step after completing its assigned step.
 
 Read this section regardless of the assigned step: its lessons are not
 step-specific. The examples below come from the
-[connected smoke test](#step-2-implementation-and-evidence) and
-[Step 3 injector verification](#step-3-deterministic-udp-loss-injector).
+[connected smoke test](#step-2-implementation-and-evidence),
+[Step 3 injector verification](#step-3-deterministic-udp-loss-injector) and
+[Step 4 channel timing](#step-4-channel-level-timing-tests-complete).
 
 - Verify negotiation and signal separately from process startup. The first
   transport announcement can still describe raw PCM without a counter
@@ -109,6 +110,17 @@ step-specific. The examples below come from the
   rebasing the test tooling did not rebuild those binaries. Record both
   revision sets when they differ rather than treating the branch tip as the
   executable revision.
+- A delayed packet can discard an earlier queued frame: in both pinned
+  revisions, [CNetBuf::Put()](../../src/buffer.cpp#L211) invalidates the
+  current get-position slot when moving the buffer window backwards. The
+  Step 4 reorder case reproduces it; do not infer that an early queued frame
+  remains available after a delayed predecessor arrives, or classify that
+  resulting underrun as a dropped UDP packet.
+- Retain failed output before rerunning: Step 4's QtTest overwrites each
+  scenario's JSONL file, and the shell redirection to `test.log` also
+  overwrites its previous contents. Use a fresh run ID or copy both before a
+  retry. The initial reorder failure retained only an excerpt, not the full
+  log; the final run is retained separately from that excerpt.
 - The [latest PR follow-up](https://github.com/jamulussoftware/jamulus/pull/4042#discussion_r5064225047)
   reports recovery jumps, not a blocker for that PR. The reviewer measured
   about 300 jumps in 19 seconds on Linux at 128 samples, using a sine tone,
@@ -144,7 +156,7 @@ platform checks, not prerequisites for the initial Linux implementation.
 | 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. | ✅ |
 | 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ |
 | 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | ✅ |
-| 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | &nbsp; |
+| 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | ✅ |
 | 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | &nbsp; |
 | 6. Add the matrix runner and evidence format | Add tooling to select and run one pair, direction and scenario and to collect its outputs. | One clean scenario can be run by a documented command and produces the evidence files defined below, with a clear pass/fail and teardown. A full matrix run is not required yet. | &nbsp; |
 | 7. Run the clean matrix | Run all four pairs with no loss, then deterministic loss in each direction and both directions. | All required combinations have results or explicit failures; repeat runs, logs and loss verification are retained. No instrumentation is used for acceptance. | &nbsp; |
@@ -218,6 +230,8 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Step 2 smoke retry; reused pinned step 1 executables | 2026-12-27T12:05:20Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step2-20261227-main-retry` (application revisions; no new executable build) |
 | Step 3 completion verification; reused pinned step 1 executables | 2026-12-27T12:27:29Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step3-20261227-final-both`; single runs `step3-20261227-fixed-single-c2s-retry` and `step3-20261227-final-single-s2c` (application revisions; no new executable build) |
 | Step 3 tooling committed; no new application executable build | 2026-12-27T12:31:44Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `2c38a6d1735450da09dd487a50509da0755cb25d` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `2c38a6d1735450da09dd487a50509da0755cb25d` (test-only commit; replaced `506cabf7`) |
+| Step 4 adapter QtTest build; no application executable build | 2026-12-27T13:18:04Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step4-adapter-20261227`; working checkout `e49a32f43c730a4d40210039cfc1772cb92c1991` plus uncommitted test changes |
+| Step 4 timing QtTest build; no application executable build | 2026-12-27T13:32:36Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step4-timing-20261227`; working checkout `e49a32f43c730a4d40210039cfc1772cb92c1991` plus uncommitted test changes |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -603,14 +617,14 @@ the server, not separate streams for every musician. Use the four-pair matrix
 above for the small setup; the full-load comparison can be limited to
 `main`/`main` versus `branch`/`branch`.
 
-### Step 4: channel-level timing tests (not started)
+### Step 4: channel-level timing tests (complete)
 
 This step adds comparable QtTest timing coverage; it does not add production
-instrumentation or run the executable matrix. The existing
-[QtTest harness](../tst_rawaudio.cpp) tests behaviour, not timing: it currently
-has eight cases, all branch-specific, and allocates a `CVector` in each
-`Put()` and `Get()`. It also initialises a fixed four-frame jitter buffer.
-Use this as a fixture reference, not as a benchmark as-is. The existing
+instrumentation or run the executable matrix. The original
+[QtTest harness](../tst_rawaudio.cpp) tested behaviour only; it now
+has eight branch-specific behaviour cases, three shared receive tests and
+52 timing rows. The fixture preallocates its packet and receive buffers and
+initialises a fixed four-frame jitter buffer. The existing
 [qmake project](../rawaudio.pro) is available on the pinned branch revision
 `21f223aca84b787b179753817a9c7a8ffd6810d3`, but the pinned `main` revision
 `bd8d053231096383f45b8700c796b5cc534de0b3` has no `test/` tree. It also
@@ -668,7 +682,174 @@ Do not assume the current harness can compile unchanged on `main`.
   1.333 ms / 2.667 ms reference. These channel tests cannot establish
   whole-endpoint deadline acceptance or every-frame behaviour; that belongs
   to the later clean matrix. Record commands, revisions and output paths for
-  both builds, including failures; no timing results exist yet.
+  both builds, including failures; see the timing evidence below.
+
+#### Adapter implementation and evidence (2026-12-27)
+
+The [test-only receive boundary](../rawaudio_receive.h) calls `CChannel::GetData()`
+and then, for `CONFIG+=rawaudio_baseline`, copies raw PCM with `memcpy` or
+zero-fills missing frames with `memset`, matching the pinned baseline client
+and server. The default calls `CChannel::ProcessRawAudio()` on the branch.
+The explicit baseline option also gates the eight branch-only tests. The three
+shared QtTests check copying, a missing frame with the next frame either
+buffered or unavailable, and legacy mode without sequence numbers, in mono
+and stereo at 64 and 128 samples. The baseline adapter is also tested against
+the branch checkout to confirm it selects silence rather than interpolation.
+No production files were changed. At this adapter-only stage no timing
+samples were collected; the subsequent timing run below collected and
+retained them.
+
+The build used Qt 6.11.2 and GCC 15.2.0. From the repository root, the
+following commands retain the output under `build/packet-loss-timing/`:
+
+```sh
+repo=$PWD
+run=$repo/build/packet-loss-timing/runs/step4-adapter-20261227
+main=$repo/build/packet-loss-timing/sources/step1-20261221/main
+branch=$repo/build/packet-loss-timing/sources/step1-20261221/branch
+mkdir -p "$main/test" "$run/branch" "$run/main" "$run/branch-baseline" "$run/pinned-branch"
+cp test/rawaudio.pro test/tst_rawaudio.cpp test/rawaudio_receive.h "$main/test/"
+cp test/rawaudio.pro test/tst_rawaudio.cpp test/rawaudio_receive.h "$branch/test/"
+(cd "$run/branch" && qmake "$repo/test/rawaudio.pro" CONFIG+=release && make -j2 > build.log 2>&1 && ./rawaudio-test > test.log 2>&1)
+(cd "$run/main" && qmake "$main/test/rawaudio.pro" CONFIG+=release CONFIG+=rawaudio_baseline && make -j2 > build.log 2>&1 && ./rawaudio-test > test.log 2>&1)
+(cd "$run/branch-baseline" && qmake "$repo/test/rawaudio.pro" CONFIG+=release CONFIG+=rawaudio_baseline && make -j2 > build.log 2>&1 && ./rawaudio-test > test.log 2>&1)
+(cd "$run/pinned-branch" && qmake "$branch/test/rawaudio.pro" CONFIG+=release && make -j2 > build.log 2>&1 && ./rawaudio-test > test.log 2>&1)
+clang-format --dry-run --Werror test/rawaudio_receive.h test/tst_rawaudio.cpp
+git diff --check
+```
+
+The current and pinned branch each passed 13 QtTest entries (11 tests plus
+setup/cleanup); the pinned baseline passed 5 (3 tests plus setup/cleanup),
+as did the baseline adapter on the current branch. The pinned branch result
+is retained under `pinned-branch/`. The two initial branch build invocations
+used an incorrect relative project path (`../../../../test/rawaudio.pro`);
+they failed before building, and were corrected to the absolute paths shown
+above. The only compiler warning observed was Qt 6 deprecating
+`QLibraryInfo::location()` in `src/util.cpp`.
+
+#### Timing implementation and evidence (2026-12-27)
+
+The QtTest `Timing` data covers all 13 scenarios: no loss; single loss with
+and without next-frame look-ahead; alternating loss; bursts of 2, 3 and 5;
+12-frame sustained outage; coordinated loss on four channel objects;
+reordering, delay and sequence wrap; near-empty and full jitter buffers; and
+legacy mode without sequence numbers. Every scenario covers 64/128 samples and
+mono/stereo. The fixed jitter size is four frames and automatic resizing is
+disabled. The near-empty case queues one frame in sequence mode; the full
+case uses legacy mode and verifies that an extra `Put()` is rejected when all
+four frames are queued. The four simultaneous channels are driven sequentially
+with identical schedules: this does not measure server-global contention or
+thread scheduling.
+
+The timing boundary is `CChannel::GetData()` plus receive-side processing via
+the adapter, including the real per-channel mutex and `CNetBufWithStats`.
+`std::chrono::steady_clock` brackets that call only; packet setup, assertions,
+file I/O and result formatting are outside it. Each row warms up 128 cycles
+and records 1,024 receive calls per channel (4,096 samples for simultaneous
+loss). The output files are `rawaudio-timing-<case>-<samples>-<channels>.jsonl`
+in the binary's working directory. They contain monotonic timestamp,
+nanosecond duration, deadline, overrun flag, frame, 8-bit sequence, client,
+case, frame size, audio channels, jitter size, status and next-frame flag.
+Qt logs sample count, present/missing counts, look-ahead count, p99, p99.9,
+maximum and overrun count. The percentiles use nearest rank. The reference
+deadlines are 1,333,333 ns at 64 samples and 2,666,666 ns at 128.
+The timestamp is `steady_clock::now().time_since_epoch()`, not wall time;
+`frame` includes warm-up, so measured samples begin at 128. The logged
+present/missing counts exclude warm-up; Qt still checks all statuses.
+An overrun is reported, not a failing Qt assertion: the channel test is
+diagnostic and does not implement whole-endpoint acceptance.
+In the JSONL, `status` and `next_buffered` are the scheduled expectations:
+Qt checks the actual `EGetDataStat` against the former outside the timed
+region and verifies PCM at designated warm-up and final frames. The latter
+records whether the fixture queued the next frame before the receive call;
+it is not an independent production-buffer probe. `sequence` is the
+expected get-frame index modulo 256, not an observed UDP counter.
+
+The following commands use the same pinned production revisions as Step 1;
+the checkout overlays are test files only. Run baseline and branch
+sequentially so the timing runs do not compete:
+
+```sh
+repo=$PWD
+run=$repo/build/packet-loss-timing/runs/step4-timing-20261227
+main=$repo/build/packet-loss-timing/sources/step1-20261221/main
+branch=$repo/build/packet-loss-timing/sources/step1-20261221/branch
+mkdir -p "$main/test" "$run/main" "$run/branch"
+cp test/rawaudio.pro test/tst_rawaudio.cpp test/rawaudio_receive.h "$main/test/"
+cp test/rawaudio.pro test/tst_rawaudio.cpp test/rawaudio_receive.h "$branch/test/"
+(cd "$run/main" && qmake "$main/test/rawaudio.pro" CONFIG+=release CONFIG+=rawaudio_baseline > configure.log 2>&1 && make -j2 > build.log 2>&1 && ./rawaudio-test > test.log 2>&1)
+(cd "$run/branch" && qmake "$branch/test/rawaudio.pro" CONFIG+=release > configure.log 2>&1 && make -j2 > build.log 2>&1 && ./rawaudio-test > test.log 2>&1)
+clang-format --dry-run --Werror test/rawaudio_receive.h test/tst_rawaudio.cpp
+git diff --check
+```
+
+Both focused runs passed: baseline 57 entries (3 receive tests, 52 timing
+rows and setup/cleanup); branch 65 entries (the same plus 8 branch-only
+tests). Independent Python verification read all 52 JSONL files per revision
+and confirmed 65,536 samples each, required field types and values, deadline
+calculations, 255-to-0 wrap, the four simultaneous client IDs and the logged
+nearest-rank percentiles. No channel duration exceeded its reference deadline
+in these runs; this is not evidence of whole-endpoint scheduling or of
+every-frame acceptance. The retained
+`test.log`, `build.log` and timing JSONL files are under
+`build/packet-loss-timing/runs/step4-timing-20261227/{main,branch}/`.
+Only Linux with Qt 6.11.2 was exercised; Qt 5, other platforms, instrumented
+variants, the executable matrix, automatic resizing and mixed raw/Opus were
+not run. Instrumented variants are Step 5, not a Step 4 prerequisite.
+
+To reproduce the independent evidence check from the repository root:
+
+```sh
+python3 - <<'PY'
+import json, math, re
+from pathlib import Path
+root = Path("build/packet-loss-timing/runs/step4-timing-20261227")
+for revision in ("main", "branch"):
+    folder = root / revision
+    summaries = {}
+    for line in (folder / "test.log").read_text().splitlines():
+        if "timing case=" in line:
+            fields = dict(re.findall(r"([\w.]+)=(\S+)", line))
+            summaries[(fields["case"], int(fields["samples"]), int(fields["channels"]))] = fields
+    files = sorted(folder.glob("rawaudio-timing-*.jsonl"))
+    assert len(files) == len(summaries) == 52
+    total = 0
+    for file in files:
+        rows = [json.loads(line) for line in file.read_text().splitlines()]
+        first = rows[0]
+        key = (first["case"], first["network_frame_samples"], first["audio_channels"])
+        summary = summaries[key]
+        values = sorted(row["duration_ns"] for row in rows)
+        assert len(rows) == int(summary["count"]) == (4096 if key[0] == "simultaneous" else 1024)
+        assert all(r["network_frame_samples"] in (64, 128) and r["audio_channels"] in (1, 2)
+                   and r["jitter_frames"] == 4 and r["timestamp_ns"] > 0 and r["duration_ns"] >= 0
+                   and r["deadline_ns"] == r["network_frame_samples"] * 1000000000 // 48000
+                   and r["overrun"] == (r["duration_ns"] > r["deadline_ns"]) for r in rows)
+        for name, field, value in (("present", "status", "ok"), ("missing", "status", "underrun"),
+                                   ("look_ahead", "next_buffered", True), ("overruns", "overrun", True)):
+            assert sum(r[field] == value for r in rows) == int(summary[name])
+        for name, numerator, denominator in (("p99_ns", 99, 100), ("p99.9_ns", 999, 1000)):
+            assert values[math.ceil(len(values) * numerator / denominator) - 1] == int(summary[name])
+        assert values[-1] == int(summary["max_ns"])
+        if key[0] == "reorder-delay-wrap":
+            assert {255, 0}.issubset({r["sequence"] for r in rows})
+        if key[0] == "simultaneous":
+            assert {r["client"] for r in rows} == {0, 1, 2, 3}
+        total += len(rows)
+    assert total == 65536
+    print(f"{revision}: {len(files)} scenarios, {total} samples; evidence verified")
+PY
+```
+
+The first test run failed only the four reorder rows on each revision; an
+excerpt is retained as `attempt1.log` in that run directory. Moving the
+jitter window backwards for the delayed packet invalidates the get-position
+slot, discarding an earlier queued packet there. The second run explicitly
+asserted that loss and its PCM on both revisions and passed. This is a
+buffer-window consequence, not a new production change. The first run's
+full log was overwritten by the successful rerun; only the excerpt survives.
+The earlier adapter runs used two incorrect relative project paths that
+failed before compilation; the commands above use absolute paths instead.
 
 ## C. Deterministic loss and timing cases
 
@@ -677,7 +858,7 @@ channel-level cases. Its `CRawAudioChannel` can insert packets by sequence
 number and can distinguish a missing frame from a missing next frame. The
 baseline does not necessarily expose the new helper, so add an equivalent
 receive/processing boundary that can be timed on both versions rather than
-assuming identical helpers exist. Use the [Step 4 hand-off](#step-4-channel-level-timing-tests-not-started)
+assuming identical helpers exist. Use the [Step 4 hand-off](#step-4-channel-level-timing-tests-complete)
 for the baseline build and fixture constraints.
 
 Provide a test-side UDP injector, proxy or equivalent hook for the executable
@@ -731,7 +912,7 @@ is not a blocker for PR #4042. It reports a jump when the next raw frame had
 not arrived in time for the lost frame’s look-ahead. In
 [channel.cpp](../../src/channel.cpp#L661), the lost frame then interpolates
 towards zero, but the first recovered frame is copied unchanged. The
-[existing QtTest](../tst_rawaudio.cpp#L138) checks copying and concealment
+[existing QtTest](../tst_rawaudio.cpp#L749) checks copying and concealment
 but does not assert the recovery boundary. The earlier
 [review discussion](https://github.com/jamulussoftware/jamulus/pull/4042#discussion_r5006233757)
 explicitly left this limitation and cross-fading outside the original PR.
@@ -860,7 +1041,9 @@ Step 1 already uses `bins/<build-id>/<name>` and stores its manifest, flat
 `startup.json` directly under `runs/<build-id>/`; it does not produce timing
 or loss files. Keep that evidence separate from subsequent run IDs. The
 layout below is for the matrix runner, not a requirement to rename step 1's
-files.
+files. Step 4 instead writes `test.log`, `build.log` and one
+`rawaudio-timing-<case>-<samples>-<channels>.jsonl` per QtTest data row under
+`runs/<run-id>/{main,branch}/`; it has no matrix manifest or loss log.
 
 ```text
 build/packet-loss-timing/
@@ -898,7 +1081,8 @@ build/packet-loss-timing/
 
 The implementation should add build/run tooling and timing tests alongside
 this document, and record reproducible commands and evidence when it runs.
-This plan does not claim that any timing measurements have yet been made.
+Step 4 channel timings exist; no whole-endpoint or executable-matrix timing
+measurements are claimed.
 
 ### Other outstanding PR review finding
 

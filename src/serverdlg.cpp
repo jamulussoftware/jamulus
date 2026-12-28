@@ -148,12 +148,14 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
     edtNewRecordingSessionName->setAccessibleName ( tr ( "New recording session name text box" ) );
     edtNewRecordingSessionName->setWhatsThis ( "<b>" + tr ( "Session Name" ) + ":</b> " +
                                                tr ( "Name for the directory of each new recording session. "
-                                                    "If blank, the directory gets the default name." ) );
+                                                    "Accented letters become plain letters. "
+                                                    "Other characters except A to Z and 0 to 9 become underscores. "
+                                                    "If the name is blank or has no A to Z or 0 to 9 left, the directory gets the default name." ) );
 
     pbtNewRecording->setAccessibleName ( tr ( "Request new recording button" ) );
     pbtNewRecording->setWhatsThis ( "<b>" + tr ( "New Recording" ) + ":</b> " +
                                     tr ( "During a recording session, the button can be used to start a new recording. "
-                                         "If a session name is entered, the new session directory uses that name." ) );
+                                         "If a session name is entered, the new session directory is named from the session name." ) );
 
     // recorder status
     lblRecorderStatus->setAccessibleName ( tr ( "Recorder status label" ) );

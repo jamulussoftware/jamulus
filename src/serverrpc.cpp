@@ -97,7 +97,7 @@ CServerRpc::CServerRpc ( CServer* pServer, CRpcServer* pRpcServer, QObject* pare
 
     /// @rpc_notification jamulusserver/recordingSessionPrefixChanged
     /// @brief Emitted when the recording session prefix has changed.
-    /// @param {string} params.sessionPrefix - The new recording session prefix.
+    /// @param {string} params.sessionPrefix - The new recording session prefix, as sent. The directory name uses the filtered prefix.
     connect ( pServer, &CServer::RecordingSessionPrefixChanged, this, [=] ( const QString& strPrefix ) {
         pRpcServer->BroadcastNotification ( "jamulusserver/recordingSessionPrefixChanged",
                                             QJsonObject{
@@ -154,7 +154,7 @@ CServerRpc::CServerRpc ( CServer* pServer, CRpcServer* pRpcServer, QObject* pare
     /// @result {string} result.errorMessage - The recorder error message, if any.
     /// @result {boolean} result.enabled - True if the recorder is enabled.
     /// @result {string} result.recordingDirectory - The recorder recording directory.
-    /// @result {string} result.sessionPrefix - The recording session prefix.
+    /// @result {string} result.sessionPrefix - The recording session prefix, as sent. The directory name uses the filtered prefix.
     pRpcServer->HandleMethod ( "jamulusserver/getRecorderStatus", [=] ( const QJsonObject& params, QJsonObject& response ) {
         QJsonObject result{
             { "initialised", pServer->GetRecorderInitialised() },
@@ -374,7 +374,8 @@ CServerRpc::CServerRpc ( CServer* pServer, CRpcServer* pRpcServer, QObject* pare
 
     /// @rpc_method jamulusserver/setRecordingSessionPrefix
     /// @brief Sets the prefix of the directory name of each new recording session.
-    /// @param {string} params.sessionPrefix - The new prefix. If empty or no letters or digits are left, "Jam" is used.
+    /// @param {string} params.sessionPrefix - The new prefix. Accented letters are replaced with plain letters, and spaces and punctuation with
+    /// underscores. Cut to 100 characters. If empty or no letters or digits are left, "Jam" is used.
     /// @result {string} result - Always "ok".
     pRpcServer->HandleMethod ( "jamulusserver/setRecordingSessionPrefix", [=] ( const QJsonObject& params, QJsonObject& response ) {
         auto jsonSessionPrefix = params["sessionPrefix"];

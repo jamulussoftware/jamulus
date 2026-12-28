@@ -438,7 +438,7 @@ Results:
 | result.errorMessage | string | The recorder error message, if any. |
 | result.enabled | boolean | True if the recorder is enabled. |
 | result.recordingDirectory | string | The recorder recording directory. |
-| result.sessionPrefix | string | The recording session prefix. |
+| result.sessionPrefix | string | The recording session prefix, as sent. The directory name uses the filtered prefix. |
 
 
 ### jamulusserver/getServerProfile
@@ -543,7 +543,7 @@ Parameters:
 
 | Name | Type | Description |
 | --- | --- | --- |
-| params.sessionPrefix | string | The new prefix. If empty or no letters or digits are left, "Jam" is used. |
+| params.sessionPrefix | string | The new prefix. Accented letters are replaced with plain letters, and spaces and punctuation with underscores. Cut to 100 characters. If empty or no letters or digits are left, "Jam" is used. |
 
 Results:
 
@@ -769,6 +769,6 @@ Parameters:
 
 | Name | Type | Description |
 | --- | --- | --- |
-| params.sessionPrefix | string | The new recording session prefix. |
+| params.sessionPrefix | string | The new recording session prefix, as sent. The directory name uses the filtered prefix. |
 
 

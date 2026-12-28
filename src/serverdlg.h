@@ -123,7 +123,7 @@ public slots:
     void OnLocationCountryCurrentIndexChanged ( int iCntryListItem );
     void OnEnableRecorderStateChanged ( int value ) { pServer->SetEnableRecording ( Qt::CheckState::Checked == value ); }
     void OnNewRecordingClicked() { pServer->RequestNewRecording ( edtNewRecordingSessionName->text() ); }
-    void OnNewRecordingSessionNameEditingFinished() { pServer->SetNextSessionName ( edtNewRecordingSessionName->text() ); }
+    void OnNewRecordingSessionNameTextChanged() { pServer->SetNextSessionName ( edtNewRecordingSessionName->text() ); }
     void OnWelcomeMessageChanged() { pServer->SetWelcomeMessage ( tedWelcomeMessage->toPlainText() ); }
 
     void OnLanguageChanged ( QString strLanguage ) { pSettings->strLanguage = strLanguage; }

@@ -499,7 +499,7 @@ void CJamRecorder::OnTriggerSession ( const QString& sessionName )
     // This should magically get everything right...
     if ( isRecording || !sessionName.isEmpty() )
     {
-        Start ( sessionName );
+        Start ( sessionName.isEmpty() ? nextSessionName : sessionName );
     }
 }
 

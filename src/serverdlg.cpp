@@ -465,7 +465,7 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
 
     QObject::connect ( cbxLanguage, &CLanguageComboBox::LanguageChanged, this, &CServerDlg::OnLanguageChanged );
 
-    QObject::connect ( edtNewRecordingSessionName, &QLineEdit::editingFinished, this, &CServerDlg::OnNewRecordingSessionNameEditingFinished );
+    QObject::connect ( edtNewRecordingSessionName, &QLineEdit::textChanged, this, &CServerDlg::OnNewRecordingSessionNameTextChanged );
 
     // push buttons
     QObject::connect ( pbtNewRecording, &QPushButton::released, this, &CServerDlg::OnNewRecordingClicked );

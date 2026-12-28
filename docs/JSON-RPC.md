@@ -543,7 +543,7 @@ Parameters:
 
 | Name | Type | Description |
 | --- | --- | --- |
-| params.sessionPrefix | string | The new prefix. Accented letters are replaced with plain letters, and spaces and punctuation with underscores. Cut to 100 characters. If empty or no letters or digits are left, "Jam" is used. |
+| params.sessionPrefix | string | The new prefix. Latin-1 accented letters are replaced with plain letters, and other characters with underscores. Cut to 100 characters. If empty or no letters or digits are left, "Jam" is used. |
 
 Results:
 

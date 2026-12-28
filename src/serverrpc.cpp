@@ -374,8 +374,8 @@ CServerRpc::CServerRpc ( CServer* pServer, CRpcServer* pRpcServer, QObject* pare
 
     /// @rpc_method jamulusserver/setRecordingSessionPrefix
     /// @brief Sets the prefix of the directory name of each new recording session.
-    /// @param {string} params.sessionPrefix - The new prefix. Accented letters are replaced with plain letters, and spaces and punctuation with
-    /// underscores. Cut to 100 characters. If empty or no letters or digits are left, "Jam" is used.
+    /// @param {string} params.sessionPrefix - The new prefix. Latin-1 accented letters are replaced with plain letters, and other characters
+    /// with underscores. Cut to 100 characters. If empty or no letters or digits are left, "Jam" is used.
     /// @result {string} result - Always "ok".
     pRpcServer->HandleMethod ( "jamulusserver/setRecordingSessionPrefix", [=] ( const QJsonObject& params, QJsonObject& response ) {
         auto jsonSessionPrefix = params["sessionPrefix"];

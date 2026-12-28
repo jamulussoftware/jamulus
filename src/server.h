@@ -171,8 +171,9 @@ public:
     bool    GetDisableRecording() { return bDisableRecording; }
     QString GetRecorderErrMsg() { return JamController.GetRecorderErrMsg(); }
     bool    GetRecordingEnabled() { return JamController.GetRecordingEnabled(); }
-    void    RequestNewRecording ( const QString& sessionName = QString() ) { JamController.RequestNewRecording ( sessionName ); }
-    void    SetNextSessionName ( const QString& sessionName ) { JamController.SetNextSessionName ( sessionName ); }
+    void    RequestNewRecording() { JamController.RequestNewRecording(); }
+    void    SetRecordingSessionPrefix ( const QString& strNewPrefix );
+    QString GetRecordingSessionPrefix() { return JamController.GetRecordingSessionPrefix(); }
     void    SetRecordingDir ( QString newRecordingDir )
     {
         JamController.SetRecordingDir ( newRecordingDir, iServerFrameSizeSamples, bDisableRecording );
@@ -342,6 +343,8 @@ signals:
                       const CVector<int16_t> vecsData );
 
     void CLVersionAndOSReceived ( CHostAddress InetAddr, COSUtil::EOpSystemType eOSType, QString strVersion );
+
+    void RecordingSessionPrefixChanged ( QString strPrefix );
 
     // pass through from jam controller
     void RestartRecorder();

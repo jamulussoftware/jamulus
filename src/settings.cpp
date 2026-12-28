@@ -1136,6 +1136,9 @@ void CServerSettings::ReadSettingsFromXML ( const QDomDocument& IniXMLDocument, 
         pServer->SetRecordingDir ( FromBase64ToString ( GetIniSetting ( IniXMLDocument, "server", "recordingdir_base64" ) ) );
     }
 
+    // recording session prefix
+    pServer->SetRecordingSessionPrefix ( FromBase64ToString ( GetIniSetting ( IniXMLDocument, "server", "recordingsessionprefix_base64" ) ) );
+
     // to avoid multiple registrations, must do this after collecting serverinfo
     if ( !CommandLineOptions.contains ( "--centralserver" ) &&   // for backwards compatibility
          !CommandLineOptions.contains ( "--directoryserver" ) && // also for backwards compatibility
@@ -1273,6 +1276,9 @@ void CServerSettings::WriteSettingsToXML ( QDomDocument& IniXMLDocument, bool is
 
     // base recording directory
     PutIniSetting ( IniXMLDocument, "server", "recordingdir_base64", ToBase64 ( pServer->GetRecordingDir() ) );
+
+    // recording session prefix
+    PutIniSetting ( IniXMLDocument, "server", "recordingsessionprefix_base64", ToBase64 ( pServer->GetRecordingSessionPrefix() ) );
 
     // custom directory
     PutIniSetting ( IniXMLDocument, "server", "directoryaddress", pServer->GetDirectoryAddress() );

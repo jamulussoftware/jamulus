@@ -144,17 +144,18 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
     chbJamRecorder->setWhatsThis ( "<b>" + tr ( "Jam Recorder" ) + ":</b> " +
                                    tr ( "When checked, the recorder will run while a session is in progress (if set up correctly)." ) );
 
-    // new recording
-    edtNewRecordingSessionName->setAccessibleName ( tr ( "New recording session name text box" ) );
-    edtNewRecordingSessionName->setWhatsThis ( "<b>" + tr ( "Session Name" ) + ":</b> " +
-                                               tr ( "Name for the directory of each new recording session. "
-                                                    "Some characters are changed or replaced with underscores. "
-                                                    "If the name is blank or no letters or digits are left, the directory gets the default name." ) );
+    // recording session prefix
+    edtRecordingSessionPrefix->setAccessibleName ( tr ( "Recording session prefix text box (optional)" ) );
+    edtRecordingSessionPrefix->setWhatsThis ( "<b>" + tr ( "Recording Session Prefix" ) + ":</b> " +
+                                              tr ( "Prefix for the directory name of each new recording session. "
+                                                   "Some characters are changed or replaced with underscores. "
+                                                   "If the prefix is blank or no letters or digits are left, the default prefix is used." ) );
+    edtRecordingSessionPrefix->setToolTip ( tr ( "Optional. If blank, the default prefix is used." ) );
 
+    // new recording
     pbtNewRecording->setAccessibleName ( tr ( "Request new recording button" ) );
     pbtNewRecording->setWhatsThis ( "<b>" + tr ( "New Recording" ) + ":</b> " +
-                                    tr ( "During a recording session, the button can be used to start a new recording. "
-                                         "If a session name is entered, the new session directory is named from the session name." ) );
+                                    tr ( "During a recording session, the button can be used to start a new recording." ) );
 
     // recorder status
     lblRecorderStatus->setAccessibleName ( tr ( "Recorder status label" ) );
@@ -466,7 +467,7 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
 
     QObject::connect ( cbxLanguage, &CLanguageComboBox::LanguageChanged, this, &CServerDlg::OnLanguageChanged );
 
-    QObject::connect ( edtNewRecordingSessionName, &QLineEdit::textChanged, this, &CServerDlg::OnNewRecordingSessionNameTextChanged );
+    QObject::connect ( edtRecordingSessionPrefix, &QLineEdit::editingFinished, this, &CServerDlg::OnRecordingSessionPrefixEditingFinished );
 
     // push buttons
     QObject::connect ( pbtNewRecording, &QPushButton::released, this, &CServerDlg::OnNewRecordingClicked );
@@ -495,6 +496,8 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
     QObject::connect ( pServer, &CServer::RecordingSessionStarted, this, &CServerDlg::OnRecordingSessionStarted );
 
     QObject::connect ( pServer, &CServer::StopRecorder, this, &CServerDlg::OnStopRecorder );
+
+    QObject::connect ( pServer, &CServer::RecordingSessionPrefixChanged, this, &CServerDlg::OnRecordingSessionPrefixChanged );
 
     QObject::connect ( pServer, &CServer::CLVersionAndOSReceived, this, &CServerDlg::OnCLVersionAndOSReceived );
 
@@ -643,6 +646,14 @@ void CServerDlg::OnStopRecorder()
                                     "Please check available disk space and permissions and try again. "
                                     "Error: " ) +
                                    pServer->GetRecorderErrMsg() );
+    }
+}
+
+void CServerDlg::OnRecordingSessionPrefixChanged ( QString strPrefix )
+{
+    if ( edtRecordingSessionPrefix->text() != strPrefix )
+    {
+        edtRecordingSessionPrefix->setText ( strPrefix );
     }
 }
 
@@ -819,6 +830,8 @@ void CServerDlg::UpdateGUIDependencies()
     cbxLocationCountry->setCurrentIndex ( cbxLocationCountry->findData ( static_cast<int> ( pServer->GetServerCountry() ) ) );
 
     tedWelcomeMessage->setPlainText ( pServer->GetWelcomeMessage() );
+
+    edtRecordingSessionPrefix->setText ( pServer->GetRecordingSessionPrefix() );
 
     edtCustomDirectory->setText ( pServer->GetDirectoryAddress() );
 

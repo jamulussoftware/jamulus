@@ -57,22 +57,22 @@ CJamController::CJamController ( CServer* pNServer ) :
     pJamRecorder ( nullptr )
 {}
 
-void CJamController::RequestNewRecording ( const QString& sessionName )
+void CJamController::RequestNewRecording()
 {
 
     if ( bRecorderInitialised && bEnableRecording )
     {
-        emit RestartRecorder ( sessionName );
+        emit RestartRecorder();
     }
 }
 
-void CJamController::SetNextSessionName ( const QString& sessionName )
+void CJamController::SetRecordingSessionPrefix ( const QString& prefix )
 {
-    strSessionName = sessionName;
+    strSessionPrefix = prefix;
 
     if ( bRecorderInitialised )
     {
-        emit NextSessionNameChanged ( sessionName );
+        emit SessionPrefixChanged ( prefix );
     }
 }
 
@@ -165,8 +165,8 @@ void CJamController::SetRecordingDir ( QString newRecordingDir, int iServerFrame
         // from the controller to the recorder
         QObject::connect ( this, &CJamController::RestartRecorder, pJamRecorder, &CJamRecorder::OnTriggerSession );
 
-        QObject::connect ( this, &CJamController::NextSessionNameChanged, pJamRecorder, &CJamRecorder::OnSetNextSessionName );
-        emit NextSessionNameChanged ( strSessionName );
+        QObject::connect ( this, &CJamController::SessionPrefixChanged, pJamRecorder, &CJamRecorder::OnSetSessionPrefix );
+        emit SessionPrefixChanged ( strSessionPrefix );
 
         QObject::connect ( this, &CJamController::StopRecorder, pJamRecorder, &CJamRecorder::OnEnd );
 

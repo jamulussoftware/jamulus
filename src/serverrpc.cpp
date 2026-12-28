@@ -95,6 +95,16 @@ CServerRpc::CServerRpc ( CServer* pServer, CRpcServer* pRpcServer, QObject* pare
                                             } );
     } );
 
+    /// @rpc_notification jamulusserver/recordingSessionPrefixChanged
+    /// @brief Emitted when the recording session prefix has changed.
+    /// @param {string} params.sessionPrefix - The new recording session prefix.
+    connect ( pServer, &CServer::RecordingSessionPrefixChanged, this, [=] ( const QString& strPrefix ) {
+        pRpcServer->BroadcastNotification ( "jamulusserver/recordingSessionPrefixChanged",
+                                            QJsonObject{
+                                                { "sessionPrefix", strPrefix },
+                                            } );
+    } );
+
     /// @rpc_method jamulusserver/broadcastChatMessage
     /// @brief Sends a message (as the server) to all connected clients. This can be used to broadcast messages from external sources (e.g. scripts or
     /// monitoring tools).
@@ -144,12 +154,14 @@ CServerRpc::CServerRpc ( CServer* pServer, CRpcServer* pRpcServer, QObject* pare
     /// @result {string} result.errorMessage - The recorder error message, if any.
     /// @result {boolean} result.enabled - True if the recorder is enabled.
     /// @result {string} result.recordingDirectory - The recorder recording directory.
+    /// @result {string} result.sessionPrefix - The recording session prefix.
     pRpcServer->HandleMethod ( "jamulusserver/getRecorderStatus", [=] ( const QJsonObject& params, QJsonObject& response ) {
         QJsonObject result{
             { "initialised", pServer->GetRecorderInitialised() },
             { "errorMessage", pServer->GetRecorderErrMsg() },
             { "enabled", pServer->GetRecordingEnabled() },
             { "recordingDirectory", pServer->GetRecordingDir() },
+            { "sessionPrefix", pServer->GetRecordingSessionPrefix() },
         };
 
         response["result"] = result;
@@ -360,28 +372,31 @@ CServerRpc::CServerRpc ( CServer* pServer, CRpcServer* pRpcServer, QObject* pare
         response["result"] = "acknowledged";
     } );
 
-    /// @rpc_method jamulusserver/startRecording
-    /// @brief Starts the server recording.
-    /// @param {string} [params.sessionName] - (optional) Name used in place of "Jam" in the session directory name.
-    /// @result {string} result - Always "acknowledged".
-    ///  To check if the recording was enabled, call `jamulusserver/getRecorderStatus` again.
-    pRpcServer->HandleMethod ( "jamulusserver/startRecording", [=] ( const QJsonObject& params, QJsonObject& response ) {
-        auto jsonSessionName = params["sessionName"];
-        if ( !jsonSessionName.isUndefined() && !jsonSessionName.isString() )
+    /// @rpc_method jamulusserver/setRecordingSessionPrefix
+    /// @brief Sets the prefix of the directory name of each new recording session.
+    /// @param {string} params.sessionPrefix - The new prefix. If empty or no letters or digits are left, "Jam" is used.
+    /// @result {string} result - Always "ok".
+    pRpcServer->HandleMethod ( "jamulusserver/setRecordingSessionPrefix", [=] ( const QJsonObject& params, QJsonObject& response ) {
+        auto jsonSessionPrefix = params["sessionPrefix"];
+        if ( !jsonSessionPrefix.isString() )
         {
-            response["error"] = CRpcServer::CreateJsonRpcError ( CRpcServer::iErrInvalidParams, "Invalid params: sessionName is not a string" );
+            response["error"] = CRpcServer::CreateJsonRpcError ( CRpcServer::iErrInvalidParams, "Invalid params: sessionPrefix is not a string" );
             return;
         }
 
+        pServer->SetRecordingSessionPrefix ( jsonSessionPrefix.toString() );
+        response["result"] = "ok";
+    } );
+
+    /// @rpc_method jamulusserver/startRecording
+    /// @brief Starts the server recording.
+    /// @param {object} params - No parameters (empty object).
+    /// @result {string} result - Always "acknowledged".
+    ///  To check if the recording was enabled, call `jamulusserver/getRecorderStatus` again.
+    pRpcServer->HandleMethod ( "jamulusserver/startRecording", [=] ( const QJsonObject& params, QJsonObject& response ) {
         pServer->SetEnableRecording ( true );
-
-        const QString sessionName = jsonSessionName.toString();
-        if ( !sessionName.isEmpty() )
-        {
-            pServer->RequestNewRecording ( sessionName );
-        }
-
         response["result"] = "acknowledged";
+        Q_UNUSED ( params );
     } );
 
     /// @rpc_method jamulusserver/stopRecording
@@ -397,19 +412,13 @@ CServerRpc::CServerRpc ( CServer* pServer, CRpcServer* pRpcServer, QObject* pare
 
     /// @rpc_method jamulusserver/restartRecording
     /// @brief Restarts the recording into a new directory.
-    /// @param {string} [params.sessionName] - (optional) Name used in place of "Jam" in the session directory name.
+    /// @param {object} params - No parameters (empty object).
     /// @result {string} result - Always "acknowledged".
     ///  To check if the recording was restarted or if there is any error, call `jamulusserver/getRecorderStatus` again.
     pRpcServer->HandleMethod ( "jamulusserver/restartRecording", [=] ( const QJsonObject& params, QJsonObject& response ) {
-        auto jsonSessionName = params["sessionName"];
-        if ( !jsonSessionName.isUndefined() && !jsonSessionName.isString() )
-        {
-            response["error"] = CRpcServer::CreateJsonRpcError ( CRpcServer::iErrInvalidParams, "Invalid params: sessionName is not a string" );
-            return;
-        }
-
-        pServer->RequestNewRecording ( jsonSessionName.toString() );
+        pServer->RequestNewRecording();
         response["result"] = "acknowledged";
+        Q_UNUSED ( params );
     } );
 }
 

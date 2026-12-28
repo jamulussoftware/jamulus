@@ -135,7 +135,7 @@ class CJamSession : public QObject
     Q_OBJECT
 
 public:
-    CJamSession ( QDir recordBaseDir, const QString& sessionName = QString() );
+    CJamSession ( QDir recordBaseDir, const QString& sessionPrefix );
 
     virtual ~CJamSession();
 
@@ -197,7 +197,7 @@ public:
     static void SessionDirToReaper ( QString& strSessionDirName, int serverFrameSizeSamples );
 
 private:
-    void Start ( const QString& sessionName = QString() );
+    void Start();
     void ReaperProjectFromCurrentSession();
     void AudacityLofFromCurrentSession();
 
@@ -206,7 +206,7 @@ private:
     bool         isRecording;
     CJamSession* currentSession;
     QMutex       ChIdMutex;
-    QString      nextSessionName;
+    QString      sessionPrefix;
 
 signals:
     void RecordingSessionStarted ( QString sessionDir );
@@ -220,14 +220,13 @@ public slots:
 
     /**
      * @brief Handle request to end one session and start a new one.
-     * @param sessionName Optional name for the session directory
      */
-    void OnTriggerSession ( const QString& sessionName = QString() );
+    void OnTriggerSession();
 
     /**
-     * @brief Set the name used each time a session starts.
+     * @brief Set the prefix used each time a session starts.
      */
-    void OnSetNextSessionName ( const QString& sessionName );
+    void OnSetSessionPrefix ( const QString& prefix );
 
     /**
      * @brief Handle application stopping

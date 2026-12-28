@@ -168,12 +168,12 @@ QString CJamClient::TranslateChars ( const QString& input )
 
 namespace
 {
-constexpr int iMaxSessionNameLength = 100;
+constexpr int iMaxSessionPrefixLength = 100;
 
-QString BuildSessionDirName ( const QString& sessionName )
+QString BuildSessionDirName ( const QString& sessionPrefix )
 {
     const QString strTimestamp = QDateTime().currentDateTimeUtc().toString ( "yyyyMMdd-HHmmsszzz" );
-    const QString strSanitized = CJamClient::TranslateChars ( sessionName ).left ( iMaxSessionNameLength );
+    const QString strSanitized = CJamClient::TranslateChars ( sessionPrefix ).left ( iMaxSessionPrefixLength );
 
     if ( strSanitized.isEmpty() || QString ( strSanitized ).remove ( '_' ).isEmpty() )
     {
@@ -187,12 +187,12 @@ QString BuildSessionDirName ( const QString& sessionName )
 /**
  * @brief CJamSession::CJamSession Construct a new jam recording session
  * @param recordBaseDir The recording base directory
- * @param sessionName Optional name for the session directory
+ * @param sessionPrefix Optional prefix for the session directory
  *
  * Each session is stored into its own subdirectory of the recording base directory.
  */
-CJamSession::CJamSession ( QDir recordBaseDir, const QString& sessionName ) :
-    sessionDir ( QDir ( recordBaseDir.absoluteFilePath ( BuildSessionDirName ( sessionName ) ) ) ),
+CJamSession::CJamSession ( QDir recordBaseDir, const QString& sessionPrefix ) :
+    sessionDir ( QDir ( recordBaseDir.absoluteFilePath ( BuildSessionDirName ( sessionPrefix ) ) ) ),
     currentFrame ( 0 ),
     chIdDisconnected ( -1 ),
     vecptrJamClients ( MAX_NUM_CHANNELS ),
@@ -438,9 +438,8 @@ QString CJamRecorder::Init()
 
 /**
  * @brief CJamRecorder::Start Start up tasks for a new session
- * @param sessionName Optional name for the session directory
  */
-void CJamRecorder::Start ( const QString& sessionName )
+void CJamRecorder::Start()
 {
     // Ensure any previous cleaning up has been done.
     OnEnd();
@@ -452,7 +451,7 @@ void CJamRecorder::Start ( const QString& sessionName )
         QMutexLocker mutexLocker ( &ChIdMutex );
         try
         {
-            currentSession = new CJamSession ( recordBaseDir, sessionName );
+            currentSession = new CJamSession ( recordBaseDir, sessionPrefix );
             isRecording    = true;
         }
         catch ( const CGenErr& err )
@@ -492,21 +491,20 @@ void CJamRecorder::OnEnd()
 
 /**
  * @brief CJamRecorder::OnTriggerSession End one session and start a new one
- * @param sessionName Optional name for the session directory
  */
-void CJamRecorder::OnTriggerSession ( const QString& sessionName )
+void CJamRecorder::OnTriggerSession()
 {
     // This should magically get everything right...
-    if ( isRecording || !sessionName.isEmpty() )
+    if ( isRecording )
     {
-        Start ( sessionName.isEmpty() ? nextSessionName : sessionName );
+        Start();
     }
 }
 
 /**
- * @brief CJamRecorder::OnSetNextSessionName Set the name used each time a session starts
+ * @brief CJamRecorder::OnSetSessionPrefix Set the prefix used each time a session starts
  */
-void CJamRecorder::OnSetNextSessionName ( const QString& sessionName ) { nextSessionName = sessionName; }
+void CJamRecorder::OnSetSessionPrefix ( const QString& prefix ) { sessionPrefix = prefix; }
 
 /**
  * @brief CJamRecorder::OnAboutToQuit End any recording and exit thread
@@ -656,7 +654,7 @@ void CJamRecorder::OnFrame ( const int              iChID,
     // Make sure we are ready
     if ( !isRecording )
     {
-        Start ( nextSessionName );
+        Start();
     }
 
     // Start() may have failed, so check again:

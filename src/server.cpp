@@ -1662,6 +1662,15 @@ void CServer::SetEnableRecording ( bool bNewEnableRecording )
     CreateAndSendRecorderStateForAllConChannels();
 }
 
+void CServer::SetRecordingSessionPrefix ( const QString& strNewPrefix )
+{
+    if ( strNewPrefix != JamController.GetRecordingSessionPrefix() )
+    {
+        JamController.SetRecordingSessionPrefix ( strNewPrefix );
+        emit RecordingSessionPrefixChanged ( strNewPrefix );
+    }
+}
+
 void CServer::SetWelcomeMessage ( const QString& strNWelcMess )
 {
     // we need a mutex to secure access

@@ -139,21 +139,41 @@ void CChatDlg::AddChatText ( QString strChatText )
     // analyze strChatText to check if hyperlink (limit ourselves to http(s)://) but do not
     // replace the hyperlinks if any HTML code for a hyperlink was found (the user has done the HTML
     // coding hisself and we should not mess with that)
-    if ( !strChatText.contains ( QRegularExpression ( "href\\s*=|src\\s*=" ) ) )
+    // Scan tags and then their attributes separately so quoted values and ordinary text are not mistaken for attributes.
+    static const QRegularExpression TagPattern ( R"(<[A-Za-z][^\s/<>"'=]*(?:[^<>"']|"[^"]*"|'[^']*')*>)" );
+    static const QRegularExpression AttributePattern ( R"(\s*([^\s/<>"'=]+)(\s*=\s*(?:"[^"]*"|'[^']*'|[^\s<>"']*))?)" );
+    bool                            bHasHtmlAttribute = false;
+    QRegularExpressionMatchIterator Tags              = TagPattern.globalMatch ( strChatText );
+    while ( Tags.hasNext() && !bHasHtmlAttribute )
     {
-        // searches for all occurrences of http(s) and cuts until a space (\S matches any non-white-space
-        // character and the + means that matches the previous element one or more times.)
+        QRegularExpressionMatchIterator Attributes = AttributePattern.globalMatch ( Tags.next().captured() );
+        while ( Attributes.hasNext() )
+        {
+            const QRegularExpressionMatch Attribute = Attributes.next();
+            const QString                 strName   = Attribute.captured ( 1 ).toLower();
+            if ( !Attribute.captured ( 2 ).isEmpty() && ( strName == "href" || strName == "src" ) )
+            {
+                bHasHtmlAttribute = true;
+                break;
+            }
+        }
+    }
+    if ( !bHasHtmlAttribute )
+    {
+        // searches for all occurrences of http(s) and cuts at whitespace or HTML delimiters
         // This regex now contains three parts:
-        // - https?://\\S+ matches as much non-whitespace as possible after the http:// or https://,
-        //   subject to the next two parts, which exclude terminating punctuation
+        // - https?://(?:(?!&(?:lt|gt|quot);)[^\\s<>"])+ matches as much as possible after http:// or
+        //   https:// without whitespace, <, > or " (escaped or not), subject to the next two parts,
+        //   which exclude terminating punctuation
         // - (?<![!\"'()+,.:;<=>?\\[\\]{}]) is a negative look-behind assertion that disallows the match
         //   from ending with one of the characters !"'()+,.:;<=>?[]{}
         // - (?<!\\?[!\"'()+,.:;<=>?\\[\\]{}]) is a negative look-behind assertion that disallows the match
         //   from ending with a ? followed by one of the characters !"'()+,.:;<=>?[]{}
         // These last two parts must be separate, as a look-behind assertion must be fixed length.
 #define PUNCT_NOEND_URL "[!\"'()+,.:;<=>?\\[\\]{}]"
-        strChatText.replace ( QRegularExpression ( "(https?://\\S+(?<!" PUNCT_NOEND_URL ")(?<!\\?" PUNCT_NOEND_URL "))" ),
-                              "<a href=\"\\1\">\\1</a>" );
+        strChatText.replace (
+            QRegularExpression ( "(https?://(?:(?!&(?:lt|gt|quot);)[^\\s<>\"])+(?<!" PUNCT_NOEND_URL ")(?<!\\?" PUNCT_NOEND_URL "))" ),
+            "<a href=\"\\1\">\\1</a>" );
     }
 
     // add new text in chat window

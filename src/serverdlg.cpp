@@ -414,6 +414,9 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
     lblUpdateCheck->setText ( "<font color=\"red\"><b>" + APP_UPGRADE_AVAILABLE_MSG_TEXT.arg ( APP_NAME ).arg ( VERSION ) + "</b></font>" );
     lblUpdateCheck->hide();
 
+    // recording session prefix
+    edtRecordingSessionPrefix->setText ( pServer->GetRecordingSessionPrefix() );
+
     // update GUI dependencies
     UpdateGUIDependencies();
 
@@ -831,8 +834,6 @@ void CServerDlg::UpdateGUIDependencies()
     cbxLocationCountry->setCurrentIndex ( cbxLocationCountry->findData ( static_cast<int> ( pServer->GetServerCountry() ) ) );
 
     tedWelcomeMessage->setPlainText ( pServer->GetWelcomeMessage() );
-
-    edtRecordingSessionPrefix->setText ( pServer->GetRecordingSessionPrefix() );
 
     edtCustomDirectory->setText ( pServer->GetDirectoryAddress() );
 

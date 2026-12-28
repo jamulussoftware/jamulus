@@ -372,6 +372,7 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
 
     // recorder options
     pbtRecordingDir->setAutoDefault ( false );
+    pbtNewRecording->setAutoDefault ( false );
     tbtClearRecordingDir->setText ( u8"\u232B" );
 
     // server list persistence file

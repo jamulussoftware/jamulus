@@ -169,6 +169,9 @@
          </item>
          <item>
           <widget class="QPushButton" name="pbtNewRecording">
+           <property name="focusPolicy">
+            <enum>Qt::StrongFocus</enum>
+           </property>
            <property name="text">
             <string>New Recording</string>
            </property>

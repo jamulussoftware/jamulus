@@ -1137,7 +1137,10 @@ void CServerSettings::ReadSettingsFromXML ( const QDomDocument& IniXMLDocument, 
     }
 
     // recording session prefix
-    pServer->SetRecordingSessionPrefix ( FromBase64ToString ( GetIniSetting ( IniXMLDocument, "server", "recordingsessionprefix_base64" ) ) );
+    if ( !CommandLineOptions.contains ( "--recordingprefix" ) )
+    {
+        pServer->SetRecordingSessionPrefix ( FromBase64ToString ( GetIniSetting ( IniXMLDocument, "server", "recordingsessionprefix_base64" ) ) );
+    }
 
     // to avoid multiple registrations, must do this after collecting serverinfo
     if ( !CommandLineOptions.contains ( "--centralserver" ) &&   // for backwards compatibility

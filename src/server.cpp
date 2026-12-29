@@ -61,6 +61,7 @@ CServer::CServer ( const int          iNewMaxNumChan,
                    const QString&     strServerPublicIP,
                    const QString&     strNewWelcomeMessage,
                    const QString&     strRecordingDirName,
+                   const QString&     strRecordingSessionPrefix,
                    const bool         bNDisconnectAllClientsOnQuit,
                    const bool         bNUseDoubleSystemFrameSize,
                    const bool         bNDisableRaw,
@@ -234,6 +235,9 @@ CServer::CServer ( const int          iNewMaxNumChan,
     // that jam recorder needs the frame size which is given to the jam
     // recorder in the SetRecordingDir() function)
     SetRecordingDir ( strRecordingDirName );
+
+    // recording session prefix
+    SetRecordingSessionPrefix ( strRecordingSessionPrefix );
 
     // enable all channels (for the server all channel must be enabled the
     // entire life time of the software)

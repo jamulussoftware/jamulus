@@ -131,6 +131,7 @@ int main ( int argc, char** argv )
     QString      strIniFileName              = "";
     QString      strLoggingFileName          = "";
     QString      strRecordingDirName         = "";
+    QString      strRecordingSessionPrefix   = "";
     QString      strDirectoryAddress         = "";
     QString      strServerListFileName       = "";
     QString      strServerInfo               = "";
@@ -430,6 +431,16 @@ int main ( int argc, char** argv )
             qInfo() << "- recording will not take place until enabled";
             CommandLineOptions << "--norecord";
             ServerOnlyOptions << "--norecord";
+            continue;
+        }
+
+        // Recording session prefix --------------------------------------------
+        if ( GetStringArgument ( argc, argv, i, "--recordingprefix", "--recordingprefix", strArgument ) )
+        {
+            strRecordingSessionPrefix = strArgument;
+            qInfo() << qUtf8Printable ( QString ( "- recording session prefix: %1" ).arg ( strRecordingSessionPrefix ) );
+            CommandLineOptions << "--recordingprefix";
+            ServerOnlyOptions << "--recordingprefix";
             continue;
         }
 
@@ -1059,6 +1070,7 @@ int main ( int argc, char** argv )
                              strServerListFilter,
                              strWelcomeMessage,
                              strRecordingDirName,
+                             strRecordingSessionPrefix,
                              bDisconnectAllClientsOnQuit,
                              bUseDoubleSystemFrameSize,
                              bDisableRaw,
@@ -1188,6 +1200,7 @@ QString UsageArguments ( char** argv )
            "  -P, --delaypan          start with delay panning enabled\n"
            "  -R, --recording         set server recording directory; server will record when a session is active by default\n"
            "      --norecord          set server not to record by default when recording is configured\n"
+           "      --recordingprefix   prefix of each new recording directory name\n"
            "      --noraw             disable raw audio\n"
            "  -s, --server            start Server\n"
            "      --serverbindip4     IPv4 address the Server will bind to (rather than all)\n"

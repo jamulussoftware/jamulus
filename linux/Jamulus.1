@@ -43,6 +43,7 @@
 .Op Fl \-directoryfile Ar file
 .Op Fl \-mutemyown
 .Op Fl \-norecord
+.Op Fl \-recordingprefix Ar prefix
 .Op Fl \-serverbindip Ar ip
 .Op Fl \-serverpublicip Ar ip
 .Op Fl \-showallservers
@@ -253,6 +254,13 @@ mute my channel in my personal mix
 .Pq Server mode only
 do not automatically start recording even if configured with
 .Fl R
+.It Fl \-recordingprefix Ar prefix
+.Pq Server mode only
+use
+.Ar prefix
+instead of
+.Dq Jam
+at the start of each new recording directory name
 .It Fl \-serverbindip Ar ip
 .Pq Server mode only
 configure Legacy IP address to bind to

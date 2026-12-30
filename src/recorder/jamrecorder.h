@@ -60,6 +60,12 @@
 namespace recorder
 {
 
+class CJamFileName : public QString
+{
+public:
+    explicit CJamFileName ( const QString& input );
+};
+
 class CJamClientConnection : public QObject
 {
     Q_OBJECT
@@ -107,16 +113,14 @@ public:
     uint16_t NumAudioChannels() { return numChannels; }
     QString  ClientName()
     {
-        return TranslateChars ( name )
+        return CJamFileName ( name )
             .leftJustified ( 4, '_', false )
             .append ( "-" )
-            .append ( TranslateChars ( address.toString ( CHostAddress::EStringMode::SM_IP_NO_LAST_BYTE_PORT ) ) );
+            .append ( CJamFileName ( address.toString ( CHostAddress::EStringMode::SM_IP_NO_LAST_BYTE_PORT ) ) );
     }
     CHostAddress ClientAddress() { return address; }
 
     QString FileName() { return filename; }
-
-    static QString TranslateChars ( const QString& input );
 
 private:
     const qint64       startFrame;

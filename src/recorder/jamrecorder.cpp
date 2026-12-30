@@ -125,9 +125,10 @@ void CJamClient::Disconnect()
 }
 
 /**
- * @brief CJamClient::TranslateChars Replace non-ASCII chars with nearest equivalent, if any, and change all punctuation to _
+ * @brief CJamFileName::CJamFileName Replace non-ASCII chars with nearest equivalent, if any, and change all punctuation to _
+ * @param input the text to filter
  */
-QString CJamClient::TranslateChars ( const QString& input )
+CJamFileName::CJamFileName ( const QString& input )
 {
     // Allow letters and numbers
     // clang-format off
@@ -159,7 +160,7 @@ QString CJamClient::TranslateChars ( const QString& input )
         c                = charmap[uc];
     }
 
-    return QString::fromLatin1 ( r );
+    QString::operator= ( QString::fromLatin1 ( r ) );
 }
 
 /* ********************************************************************************************************
@@ -173,7 +174,7 @@ constexpr int iMaxSessionPrefixLength = 100;
 QString BuildSessionDirName ( const QString& sessionPrefix )
 {
     const QString strTimestamp = QDateTime().currentDateTimeUtc().toString ( "yyyyMMdd-HHmmsszzz" );
-    const QString strSanitized = CJamClient::TranslateChars ( sessionPrefix ).left ( iMaxSessionPrefixLength );
+    const QString strSanitized = CJamFileName ( sessionPrefix ).left ( iMaxSessionPrefixLength );
 
     if ( strSanitized.isEmpty() )
     {

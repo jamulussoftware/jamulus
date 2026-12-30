@@ -231,13 +231,13 @@ CServer::CServer ( const int          iNewMaxNumChan,
         }
     }
 
+    // recording session prefix
+    SetRecordingSessionPrefix ( strRecordingSessionPrefix );
+
     // enable jam recording (if requested) - kicks off the thread (note
     // that jam recorder needs the frame size which is given to the jam
     // recorder in the SetRecordingDir() function)
     SetRecordingDir ( strRecordingDirName );
-
-    // recording session prefix
-    SetRecordingSessionPrefix ( strRecordingSessionPrefix );
 
     // enable all channels (for the server all channel must be enabled the
     // entire life time of the software)
@@ -309,6 +309,8 @@ CServer::CServer ( const int          iNewMaxNumChan,
     QObject::connect ( &JamController, &recorder::CJamController::StopRecorder, this, &CServer::StopRecorder );
 
     QObject::connect ( &JamController, &recorder::CJamController::RecordingSessionStarted, this, &CServer::RecordingSessionStarted );
+
+    QObject::connect ( &JamController, &recorder::CJamController::RecordingSessionPrefixChanged, this, &CServer::RecordingSessionPrefixChanged );
 
     QObject::connect ( &JamController, &recorder::CJamController::EndRecorderThread, this, &CServer::EndRecorderThread );
 
@@ -1664,15 +1666,6 @@ void CServer::SetEnableRecording ( bool bNewEnableRecording )
 
     // the recording state may have changed, send recording state message
     CreateAndSendRecorderStateForAllConChannels();
-}
-
-void CServer::SetRecordingSessionPrefix ( const QString& strNewPrefix )
-{
-    if ( strNewPrefix != JamController.GetRecordingSessionPrefix() )
-    {
-        JamController.SetRecordingSessionPrefix ( strNewPrefix );
-        emit RecordingSessionPrefixChanged ( strNewPrefix );
-    }
 }
 
 void CServer::SetWelcomeMessage ( const QString& strNWelcMess )

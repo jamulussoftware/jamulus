@@ -173,7 +173,7 @@ public:
     QString GetRecorderErrMsg() { return JamController.GetRecorderErrMsg(); }
     bool    GetRecordingEnabled() { return JamController.GetRecordingEnabled(); }
     void    RequestNewRecording() { JamController.RequestNewRecording(); }
-    void    SetRecordingSessionPrefix ( const QString& strNewPrefix );
+    void    SetRecordingSessionPrefix ( const QString& strNewPrefix ) { JamController.SetRecordingSessionPrefix ( strNewPrefix ); }
     QString GetRecordingSessionPrefix() { return JamController.GetRecordingSessionPrefix(); }
     void    SetRecordingDir ( QString newRecordingDir )
     {

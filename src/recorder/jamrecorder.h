@@ -176,11 +176,12 @@ class CJamRecorder : public QObject
     Q_OBJECT
 
 public:
-    CJamRecorder ( const QString strRecordingBaseDir, const int iServerFrameSizeSamples ) :
+    CJamRecorder ( const QString strRecordingBaseDir, const int iServerFrameSizeSamples, const QString strSessionPrefix ) :
         recordBaseDir ( strRecordingBaseDir ),
         iServerFrameSizeSamples ( iServerFrameSizeSamples ),
         isRecording ( false ),
-        currentSession ( nullptr )
+        currentSession ( nullptr ),
+        sessionPrefix ( strSessionPrefix )
     {}
 
     /**
@@ -224,9 +225,10 @@ public slots:
     void OnTriggerSession();
 
     /**
-     * @brief Set the prefix used each time a session starts.
+     * @brief Handle a change of session prefix.
+     * @param prefix the new session prefix
      */
-    void OnSetSessionPrefix ( const QString& prefix );
+    void OnRecordingSessionPrefixChanged ( const QString& prefix );
 
     /**
      * @brief Handle application stopping

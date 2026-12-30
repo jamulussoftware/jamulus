@@ -86,7 +86,7 @@ private:
 
 signals:
     void RestartRecorder();
-    void SessionPrefixChanged ( const QString& prefix );
+    void RecordingSessionPrefixChanged ( const QString& prefix );
     void StopRecorder();
     void RecordingSessionStarted ( QString sessionDir );
     void EndRecorderThread();

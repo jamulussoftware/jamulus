@@ -1130,16 +1130,16 @@ void CServerSettings::ReadSettingsFromXML ( const QDomDocument& IniXMLDocument, 
     strLanguage =
         GetIniSetting ( IniXMLDocument, "server", "language", CLocale::FindSysLangTransFileName ( CLocale::GetAvailableTranslations() ).first );
 
-    // base recording directory
-    if ( !CommandLineOptions.contains ( "--recording" ) )
-    {
-        pServer->SetRecordingDir ( FromBase64ToString ( GetIniSetting ( IniXMLDocument, "server", "recordingdir_base64" ) ) );
-    }
-
     // recording session prefix
     if ( !CommandLineOptions.contains ( "--recordingprefix" ) )
     {
         pServer->SetRecordingSessionPrefix ( FromBase64ToString ( GetIniSetting ( IniXMLDocument, "server", "recordingsessionprefix_base64" ) ) );
+    }
+
+    // base recording directory
+    if ( !CommandLineOptions.contains ( "--recording" ) )
+    {
+        pServer->SetRecordingDir ( FromBase64ToString ( GetIniSetting ( IniXMLDocument, "server", "recordingdir_base64" ) ) );
     }
 
     // to avoid multiple registrations, must do this after collecting serverinfo

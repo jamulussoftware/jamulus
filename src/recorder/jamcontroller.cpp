@@ -68,12 +68,15 @@ void CJamController::RequestNewRecording()
 
 void CJamController::SetRecordingSessionPrefix ( const QString& prefix )
 {
+    // if the prefix has not actually changed, do nothing
+    if ( prefix == strSessionPrefix )
+    {
+        return;
+    }
+
     strSessionPrefix = prefix;
 
-    if ( bRecorderInitialised )
-    {
-        emit SessionPrefixChanged ( prefix );
-    }
+    emit RecordingSessionPrefixChanged ( prefix );
 }
 
 void CJamController::SetEnableRecording ( bool bNewEnableRecording, bool isRunning )
@@ -121,7 +124,7 @@ void CJamController::SetRecordingDir ( QString newRecordingDir, int iServerFrame
 
     if ( !newRecordingDir.isEmpty() )
     {
-        pJamRecorder         = new recorder::CJamRecorder ( newRecordingDir, iServerFrameSizeSamples );
+        pJamRecorder         = new recorder::CJamRecorder ( newRecordingDir, iServerFrameSizeSamples, strSessionPrefix );
         strRecorderErrMsg    = pJamRecorder->Init();
         bRecorderInitialised = ( strRecorderErrMsg == QString() );
         bEnableRecording     = bRecorderInitialised && !bDisableRecording;
@@ -165,8 +168,7 @@ void CJamController::SetRecordingDir ( QString newRecordingDir, int iServerFrame
         // from the controller to the recorder
         QObject::connect ( this, &CJamController::RestartRecorder, pJamRecorder, &CJamRecorder::OnTriggerSession );
 
-        QObject::connect ( this, &CJamController::SessionPrefixChanged, pJamRecorder, &CJamRecorder::OnSetSessionPrefix );
-        emit SessionPrefixChanged ( strSessionPrefix );
+        QObject::connect ( this, &CJamController::RecordingSessionPrefixChanged, pJamRecorder, &CJamRecorder::OnRecordingSessionPrefixChanged );
 
         QObject::connect ( this, &CJamController::StopRecorder, pJamRecorder, &CJamRecorder::OnEnd );
 

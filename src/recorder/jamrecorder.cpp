@@ -502,9 +502,10 @@ void CJamRecorder::OnTriggerSession()
 }
 
 /**
- * @brief CJamRecorder::OnSetSessionPrefix Set the prefix used each time a session starts
+ * @brief CJamRecorder::OnRecordingSessionPrefixChanged Handle a change of session prefix
+ * @param prefix the new session prefix
  */
-void CJamRecorder::OnSetSessionPrefix ( const QString& prefix ) { sessionPrefix = prefix; }
+void CJamRecorder::OnRecordingSessionPrefixChanged ( const QString& prefix ) { sessionPrefix = prefix; }
 
 /**
  * @brief CJamRecorder::OnAboutToQuit End any recording and exit thread

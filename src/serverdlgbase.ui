@@ -161,7 +161,17 @@
           </widget>
          </item>
          <item>
+          <widget class="QLineEdit" name="edtRecordingSessionPrefix">
+           <property name="placeholderText">
+            <string>Jam</string>
+           </property>
+          </widget>
+         </item>
+         <item>
           <widget class="QPushButton" name="pbtNewRecording">
+           <property name="focusPolicy">
+            <enum>Qt::StrongFocus</enum>
+           </property>
            <property name="text">
             <string>New Recording</string>
            </property>
@@ -357,6 +367,7 @@
   <tabstop>cbxLocationCountry</tabstop>
   <tabstop>chbJamRecorder</tabstop>
   <tabstop>edtCurrentSessionDir</tabstop>
+  <tabstop>edtRecordingSessionPrefix</tabstop>
   <tabstop>pbtNewRecording</tabstop>
   <tabstop>tedWelcomeMessage</tabstop>
   <tabstop>cbxLanguage</tabstop>

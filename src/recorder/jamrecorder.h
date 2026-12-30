@@ -60,6 +60,12 @@
 namespace recorder
 {
 
+class CJamFileName : public QString
+{
+public:
+    explicit CJamFileName ( const QString& input );
+};
+
 class CJamClientConnection : public QObject
 {
     Q_OBJECT
@@ -107,18 +113,16 @@ public:
     uint16_t NumAudioChannels() { return numChannels; }
     QString  ClientName()
     {
-        return TranslateChars ( name )
+        return CJamFileName ( name )
             .leftJustified ( 4, '_', false )
             .append ( "-" )
-            .append ( TranslateChars ( address.toString ( CHostAddress::EStringMode::SM_IP_NO_LAST_BYTE_PORT ) ) );
+            .append ( CJamFileName ( address.toString ( CHostAddress::EStringMode::SM_IP_NO_LAST_BYTE_PORT ) ) );
     }
     CHostAddress ClientAddress() { return address; }
 
     QString FileName() { return filename; }
 
 private:
-    QString TranslateChars ( const QString& input ) const;
-
     const qint64       startFrame;
     const uint16_t     numChannels;
     QString            name;
@@ -135,7 +139,7 @@ class CJamSession : public QObject
     Q_OBJECT
 
 public:
-    CJamSession ( QDir recordBaseDir );
+    CJamSession ( QDir recordBaseDir, const QString& sessionPrefix );
 
     virtual ~CJamSession();
 
@@ -176,11 +180,12 @@ class CJamRecorder : public QObject
     Q_OBJECT
 
 public:
-    CJamRecorder ( const QString strRecordingBaseDir, const int iServerFrameSizeSamples ) :
+    CJamRecorder ( const QString strRecordingBaseDir, const int iServerFrameSizeSamples, const QString strSessionPrefix ) :
         recordBaseDir ( strRecordingBaseDir ),
         iServerFrameSizeSamples ( iServerFrameSizeSamples ),
         isRecording ( false ),
-        currentSession ( nullptr )
+        currentSession ( nullptr ),
+        sessionPrefix ( strSessionPrefix )
     {}
 
     /**
@@ -206,6 +211,7 @@ private:
     bool         isRecording;
     CJamSession* currentSession;
     QMutex       ChIdMutex;
+    QString      sessionPrefix;
 
 signals:
     void RecordingSessionStarted ( QString sessionDir );
@@ -221,6 +227,12 @@ public slots:
      * @brief Handle request to end one session and start a new one.
      */
     void OnTriggerSession();
+
+    /**
+     * @brief Handle a change of session prefix.
+     * @param prefix the new session prefix
+     */
+    void OnRecordingSessionPrefixChanged ( const QString& prefix );
 
     /**
      * @brief Handle application stopping

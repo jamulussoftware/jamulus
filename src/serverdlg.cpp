@@ -144,6 +144,14 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
     chbJamRecorder->setWhatsThis ( "<b>" + tr ( "Jam Recorder" ) + ":</b> " +
                                    tr ( "When checked, the recorder will run while a session is in progress (if set up correctly)." ) );
 
+    // recording session prefix
+    edtRecordingSessionPrefix->setAccessibleName ( tr ( "Recording session prefix text box (optional)" ) );
+    edtRecordingSessionPrefix->setWhatsThis ( "<b>" + tr ( "Recording Session Prefix" ) + ":</b> " +
+                                              tr ( "Prefix for the directory name of each new recording session. "
+                                                   "Some characters are changed or replaced with underscores. "
+                                                   "If the prefix is blank, the default prefix is used." ) );
+    edtRecordingSessionPrefix->setToolTip ( tr ( "Optional. If blank, the default prefix is used." ) );
+
     // new recording
     pbtNewRecording->setAccessibleName ( tr ( "Request new recording button" ) );
     pbtNewRecording->setWhatsThis ( "<b>" + tr ( "New Recording" ) + ":</b> " +
@@ -364,6 +372,7 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
 
     // recorder options
     pbtRecordingDir->setAutoDefault ( false );
+    pbtNewRecording->setAutoDefault ( false );
     tbtClearRecordingDir->setText ( u8"\u232B" );
 
     // server list persistence file
@@ -404,6 +413,9 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
     lblUpdateCheck->setOpenExternalLinks ( true ); // enables opening a web browser if one clicks on a html link
     lblUpdateCheck->setText ( "<font color=\"red\"><b>" + APP_UPGRADE_AVAILABLE_MSG_TEXT.arg ( APP_NAME ).arg ( VERSION ) + "</b></font>" );
     lblUpdateCheck->hide();
+
+    // recording session prefix
+    edtRecordingSessionPrefix->setText ( pServer->GetRecordingSessionPrefix() );
 
     // update GUI dependencies
     UpdateGUIDependencies();
@@ -459,6 +471,8 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
 
     QObject::connect ( cbxLanguage, &CLanguageComboBox::LanguageChanged, this, &CServerDlg::OnLanguageChanged );
 
+    QObject::connect ( edtRecordingSessionPrefix, &QLineEdit::editingFinished, this, &CServerDlg::OnRecordingSessionPrefixEditingFinished );
+
     // push buttons
     QObject::connect ( pbtNewRecording, &QPushButton::released, this, &CServerDlg::OnNewRecordingClicked );
 
@@ -486,6 +500,8 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
     QObject::connect ( pServer, &CServer::RecordingSessionStarted, this, &CServerDlg::OnRecordingSessionStarted );
 
     QObject::connect ( pServer, &CServer::StopRecorder, this, &CServerDlg::OnStopRecorder );
+
+    QObject::connect ( pServer, &CServer::RecordingSessionPrefixChanged, this, &CServerDlg::OnRecordingSessionPrefixChanged );
 
     QObject::connect ( pServer, &CServer::CLVersionAndOSReceived, this, &CServerDlg::OnCLVersionAndOSReceived );
 
@@ -634,6 +650,14 @@ void CServerDlg::OnStopRecorder()
                                     "Please check available disk space and permissions and try again. "
                                     "Error: " ) +
                                    pServer->GetRecorderErrMsg() );
+    }
+}
+
+void CServerDlg::OnRecordingSessionPrefixChanged ( QString strPrefix )
+{
+    if ( edtRecordingSessionPrefix->text() != strPrefix )
+    {
+        edtRecordingSessionPrefix->setText ( strPrefix );
     }
 }
 

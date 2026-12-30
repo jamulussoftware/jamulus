@@ -438,6 +438,7 @@ Results:
 | result.errorMessage | string | The recorder error message, if any. |
 | result.enabled | boolean | True if the recorder is enabled. |
 | result.recordingDirectory | string | The recorder recording directory. |
+| result.sessionPrefix | string | The recording session prefix, as sent. The directory name uses the filtered prefix. |
 
 
 ### jamulusserver/getServerProfile
@@ -532,6 +533,23 @@ Results:
 | Name | Type | Description |
 | --- | --- | --- |
 | result | string | Always "acknowledged". To check if the directory was changed, call `jamulusserver/getRecorderStatus` again. |
+
+
+### jamulusserver/setRecordingSessionPrefix
+
+Sets the prefix of the directory name of each new recording session.
+
+Parameters:
+
+| Name | Type | Description |
+| --- | --- | --- |
+| params.sessionPrefix | string | The new prefix. Latin-1 accented letters are replaced with plain letters, and other characters with underscores. Cut to 100 characters. If empty, "Jam" is used. |
+
+Results:
+
+| Name | Type | Description |
+| --- | --- | --- |
+| result | string | Always "ok". |
 
 
 ### jamulusserver/setServerName
@@ -741,5 +759,16 @@ Parameters:
 | Name | Type | Description |
 | --- | --- | --- |
 | params.id | number | The channel ID assigned to the client. |
+
+
+### jamulusserver/recordingSessionPrefixChanged
+
+Emitted when the recording session prefix has changed.
+
+Parameters:
+
+| Name | Type | Description |
+| --- | --- | --- |
+| params.sessionPrefix | string | The new recording session prefix, as sent. The directory name uses the filtered prefix. |
 
 

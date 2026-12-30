@@ -61,6 +61,7 @@ CServer::CServer ( const int          iNewMaxNumChan,
                    const QString&     strServerPublicIP,
                    const QString&     strNewWelcomeMessage,
                    const QString&     strRecordingDirName,
+                   const QString&     strRecordingSessionPrefix,
                    const bool         bNDisconnectAllClientsOnQuit,
                    const bool         bNUseDoubleSystemFrameSize,
                    const bool         bNDisableRaw,
@@ -230,6 +231,9 @@ CServer::CServer ( const int          iNewMaxNumChan,
         }
     }
 
+    // recording session prefix
+    SetRecordingSessionPrefix ( strRecordingSessionPrefix );
+
     // enable jam recording (if requested) - kicks off the thread (note
     // that jam recorder needs the frame size which is given to the jam
     // recorder in the SetRecordingDir() function)
@@ -305,6 +309,8 @@ CServer::CServer ( const int          iNewMaxNumChan,
     QObject::connect ( &JamController, &recorder::CJamController::StopRecorder, this, &CServer::StopRecorder );
 
     QObject::connect ( &JamController, &recorder::CJamController::RecordingSessionStarted, this, &CServer::RecordingSessionStarted );
+
+    QObject::connect ( &JamController, &recorder::CJamController::RecordingSessionPrefixChanged, this, &CServer::RecordingSessionPrefixChanged );
 
     QObject::connect ( &JamController, &recorder::CJamController::EndRecorderThread, this, &CServer::EndRecorderThread );
 

@@ -125,9 +125,10 @@ void CJamClient::Disconnect()
 }
 
 /**
- * @brief CJamClient::TranslateChars Replace non-ASCII chars with nearest equivalent, if any, and change all punctuation to _
+ * @brief CJamFileName::CJamFileName Replace non-ASCII chars with nearest equivalent, if any, and change all punctuation to _
+ * @param input the text to filter
  */
-QString CJamClient::TranslateChars ( const QString& input ) const
+CJamFileName::CJamFileName ( const QString& input )
 {
     // Allow letters and numbers
     // clang-format off
@@ -159,21 +160,40 @@ QString CJamClient::TranslateChars ( const QString& input ) const
         c                = charmap[uc];
     }
 
-    return QString::fromLatin1 ( r );
+    QString::operator= ( QString::fromLatin1 ( r ) );
 }
 
 /* ********************************************************************************************************
  * CJamSession
  * ********************************************************************************************************/
 
+namespace
+{
+constexpr int iMaxSessionPrefixLength = 100;
+
+QString BuildSessionDirName ( const QString& sessionPrefix )
+{
+    const QString strTimestamp = QDateTime().currentDateTimeUtc().toString ( "yyyyMMdd-HHmmsszzz" );
+    const QString strSanitized = CJamFileName ( sessionPrefix ).left ( iMaxSessionPrefixLength );
+
+    if ( strSanitized.isEmpty() )
+    {
+        return "Jam-" + strTimestamp;
+    }
+
+    return strSanitized + "-" + strTimestamp;
+}
+} // namespace
+
 /**
  * @brief CJamSession::CJamSession Construct a new jam recording session
  * @param recordBaseDir The recording base directory
+ * @param sessionPrefix Optional prefix for the session directory
  *
  * Each session is stored into its own subdirectory of the recording base directory.
  */
-CJamSession::CJamSession ( QDir recordBaseDir ) :
-    sessionDir ( QDir ( recordBaseDir.absoluteFilePath ( "Jam-" + QDateTime().currentDateTimeUtc().toString ( "yyyyMMdd-HHmmsszzz" ) ) ) ),
+CJamSession::CJamSession ( QDir recordBaseDir, const QString& sessionPrefix ) :
+    sessionDir ( QDir ( recordBaseDir.absoluteFilePath ( BuildSessionDirName ( sessionPrefix ) ) ) ),
     currentFrame ( 0 ),
     chIdDisconnected ( -1 ),
     vecptrJamClients ( MAX_NUM_CHANNELS ),
@@ -432,7 +452,7 @@ void CJamRecorder::Start()
         QMutexLocker mutexLocker ( &ChIdMutex );
         try
         {
-            currentSession = new CJamSession ( recordBaseDir );
+            currentSession = new CJamSession ( recordBaseDir, sessionPrefix );
             isRecording    = true;
         }
         catch ( const CGenErr& err )
@@ -481,6 +501,12 @@ void CJamRecorder::OnTriggerSession()
         Start();
     }
 }
+
+/**
+ * @brief CJamRecorder::OnRecordingSessionPrefixChanged Handle a change of session prefix
+ * @param prefix the new session prefix
+ */
+void CJamRecorder::OnRecordingSessionPrefixChanged ( const QString& prefix ) { sessionPrefix = prefix; }
 
 /**
  * @brief CJamRecorder::OnAboutToQuit End any recording and exit thread

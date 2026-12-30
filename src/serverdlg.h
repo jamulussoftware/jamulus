@@ -123,6 +123,7 @@ public slots:
     void OnLocationCountryCurrentIndexChanged ( int iCntryListItem );
     void OnEnableRecorderStateChanged ( int value ) { pServer->SetEnableRecording ( Qt::CheckState::Checked == value ); }
     void OnNewRecordingClicked() { pServer->RequestNewRecording(); }
+    void OnRecordingSessionPrefixEditingFinished() { pServer->SetRecordingSessionPrefix ( edtRecordingSessionPrefix->text() ); }
     void OnWelcomeMessageChanged() { pServer->SetWelcomeMessage ( tedWelcomeMessage->toPlainText() ); }
 
     void OnLanguageChanged ( QString strLanguage ) { pSettings->strLanguage = strLanguage; }
@@ -145,6 +146,7 @@ public slots:
     void OnSvrRegStatusChanged() { UpdateGUIDependencies(); }
     void OnRecordingSessionStarted ( QString sessionDir ) { UpdateRecorderStatus ( sessionDir ); }
     void OnStopRecorder();
+    void OnRecordingSessionPrefixChanged ( QString strPrefix );
     void OnCLVersionAndOSReceived ( CHostAddress, COSUtil::EOpSystemType, QString strVersion );
 
     // Our timer

@@ -175,7 +175,7 @@ QString BuildSessionDirName ( const QString& sessionPrefix )
     const QString strTimestamp = QDateTime().currentDateTimeUtc().toString ( "yyyyMMdd-HHmmsszzz" );
     const QString strSanitized = CJamClient::TranslateChars ( sessionPrefix ).left ( iMaxSessionPrefixLength );
 
-    if ( strSanitized.isEmpty() || QString ( strSanitized ).remove ( '_' ).isEmpty() )
+    if ( strSanitized.isEmpty() )
     {
         return "Jam-" + strTimestamp;
     }

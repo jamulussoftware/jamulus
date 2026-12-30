@@ -149,7 +149,7 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
     edtRecordingSessionPrefix->setWhatsThis ( "<b>" + tr ( "Recording Session Prefix" ) + ":</b> " +
                                               tr ( "Prefix for the directory name of each new recording session. "
                                                    "Some characters are changed or replaced with underscores. "
-                                                   "If the prefix is blank or no letters or digits are left, the default prefix is used." ) );
+                                                   "If the prefix is blank, the default prefix is used." ) );
     edtRecordingSessionPrefix->setToolTip ( tr ( "Optional. If blank, the default prefix is used." ) );
 
     // new recording

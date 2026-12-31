@@ -82,7 +82,8 @@ CJamClient::CJamClient ( const qint64 frame, const int _numChannels, const QStri
     wavFile = new QFile ( recordBaseDir.absoluteFilePath ( fileName ) );
     if ( !wavFile->open ( QFile::OpenMode ( QIODevice::OpenModeFlag::ReadWrite ) ) ) // need to allow rewriting headers
     {
-        throw CGenErr ( "Could not write to WAV file " + wavFile->fileName() );
+        delete wavFile;
+        throw CGenErr ( "Could not write to WAV file " + recordBaseDir.absoluteFilePath ( fileName ) );
     }
     out = new CWaveStream ( wavFile, numChannels );
 

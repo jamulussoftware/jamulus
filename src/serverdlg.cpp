@@ -485,7 +485,7 @@ CServerDlg::CServerDlg ( CServer* pNServP, CServerSettings* pNSetP, const bool b
 
     QObject::connect ( pServer, &CServer::RecordingSessionStarted, this, &CServerDlg::OnRecordingSessionStarted );
 
-    QObject::connect ( pServer, &CServer::StopRecorder, this, &CServerDlg::OnStopRecorder );
+    QObject::connect ( pServer, &CServer::StopRecorder, this, &CServerDlg::OnStopRecorder, Qt::QueuedConnection );
 
     QObject::connect ( pServer, &CServer::CLVersionAndOSReceived, this, &CServerDlg::OnCLVersionAndOSReceived );
 

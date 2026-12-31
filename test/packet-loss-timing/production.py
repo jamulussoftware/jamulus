@@ -48,7 +48,15 @@ def client(text):
                    "        const EGetDataStat eGetStat = Channel.GetData ( vecbyNetwData, iCeltNumCodedBytes );\n"
                    "        JAMULUS_TIMING_CODEC ( timingGet, static_cast<int> ( eGetStat ), timingCodec );\n"
                    "        const bool bReceiveDataOk = ( eGetStat == GS_BUFFER_OK );")
-    if "Channel.ProcessRawAudio" in text:
+    if "if ( Channel.ProcessRawAudio" in text:
+        anchor = ("            if ( Channel.ProcessRawAudio ( &vecsStereoSndCrd[j], iOPUSFrameSizeSamples, iNumAudioChannels, pCurCodedData ) )\n"
+                  "            {\n"
+                  "                CChannel::FadeInRawAudio ( &vecsStereoSndCrd[j], iOPUSFrameSizeSamples, iNumAudioChannels );\n"
+                  "            }")
+        text = replace(text, anchor,
+                       "            JAMULUS_TIMING_SCOPE ( timingRaw, Client, ReceiveRaw, iOPUSFrameSizeSamples, -1, 0, 0, 0 );\n" +
+                       anchor + "\n            JAMULUS_TIMING_END ( timingRaw, static_cast<int> ( eGetStat ), Raw );")
+    elif "Channel.ProcessRawAudio" in text:
         anchor = "            Channel.ProcessRawAudio ( &vecsStereoSndCrd[j], iOPUSFrameSizeSamples, iNumAudioChannels, pCurCodedData );"
         text = replace(text, anchor,
                        "            JAMULUS_TIMING_SCOPE ( timingRaw, Client, ReceiveRaw, iOPUSFrameSizeSamples, -1, 0, 0, 0 );\n"
@@ -87,7 +95,18 @@ def server(text):
                    "                                    iCurChanID, bUseMultithreading, iNumClients, JAMULUS_TIMING_THREAD() );\n"
                    "            JAMULUS_TIMING_VALUE ( const bool bTimingRaw = iCeltNumCodedBytes == static_cast<int> ( sizeof ( int16_t ) * iClientFrameSizeSamples * vecNumAudioChannels[iChanCnt] ); )\n" +
                    anchor + "\n            JAMULUS_TIMING_CODEC ( timingGet, static_cast<int> ( eGetStat ), bTimingRaw ? PacketLossTiming::Codec::Raw : CurOpusDecoder != nullptr ? PacketLossTiming::Codec::Opus : PacketLossTiming::Codec::Unknown );")
-    if "vecChannels[iCurChanID].ProcessRawAudio" in text:
+    if "if ( vecChannels[iCurChanID].ProcessRawAudio" in text:
+        anchor = ("                if ( vecChannels[iCurChanID].ProcessRawAudio ( &vecvecsData[iChanCnt][iOffset],\n"
+                  "                                                               iClientFrameSizeSamples,\n"
+                  "                                                               vecNumAudioChannels[iChanCnt],\n"
+                  "                                                               pCurCodedData ) )\n"
+                  "                {\n"
+                  "                    veciRawFadeInPos[iChanCnt] = iOffset;\n"
+                  "                }")
+        text = replace(text, anchor,
+                       "                JAMULUS_TIMING_SCOPE ( timingRaw, Server, ReceiveRaw, iClientFrameSizeSamples, iCurChanID, bUseMultithreading, iNumClients, JAMULUS_TIMING_THREAD() );\n" +
+                       anchor + "\n                JAMULUS_TIMING_END ( timingRaw, static_cast<int> ( eGetStat ), Raw );")
+    elif "vecChannels[iCurChanID].ProcessRawAudio" in text:
         anchor = "                vecChannels[iCurChanID].ProcessRawAudio ( &vecvecsData[iChanCnt][iOffset],"
         text = replace(text, anchor,
                        "                JAMULUS_TIMING_SCOPE ( timingRaw, Server, ReceiveRaw, iClientFrameSizeSamples, iCurChanID, bUseMultithreading, iNumClients, JAMULUS_TIMING_THREAD() );\n" +

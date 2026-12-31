@@ -16,6 +16,81 @@ Implement and verify **one numbered step per turn**,
 unless a step explicitly says it can be run in parallel. An agent should not
 start the next step after completing its assigned step.
 
+## Recovery fade-in revision (2026-12-31)
+
+The branch tip `e23e0602a89b9a7917ce6f72cadfb37d151451dc` changes production
+behaviour after the earlier evidence was collected. The earlier branch pin
+`21f223aca84b787b179753817a9c7a8ffd6810d3` remains the pre-fade control;
+do not relabel its results as the current branch. The new code returns a flag
+from `CChannel::ProcessRawAudio()` when a received frame follows a concealed
+frame whose next frame was unavailable. The client fades that received frame
+in at once; the server applies the fade after emitting the unmodified received
+frame to the jam recorder, and before mixing. The fade is 16 samples (or the
+whole frame when shorter), with gains `1/16` through `16/16`; it adds no
+delay and is not applied when look-ahead supplied the next frame. The flag is
+cleared after the first received frame and reset on disable or transport
+changes. These facts are implemented in [channel.cpp](../../src/channel.cpp),
+[client.cpp](../../src/client.cpp) and [server.cpp](../../src/server.cpp).
+
+Earlier Step 1–5 builds, smoke, loss and timing evidence are historical only.
+Before running Step 6 or later against the current branch, rebuild it with a
+fresh ID, retain the old pin for comparison, and rerun the applicable Step
+4/5 checks on the current revision. Step 6's required clean run can stay on
+the pinned `main` for runner verification, but it is not evidence for the
+fade. The matrix must explicitly select the current branch for current-branch
+acceptance; include pre-fade branch controls for changed results rather than
+mixing pins in one comparison. The recorder's unmodified input and the
+server's faded mix are distinct observations and must not be substituted for
+each other. The earlier reported 300 jumps were not independently reproduced
+here; the separate recovery-jump investigation still needs adjacent PCM and
+a periodic loss schedule. The following additional cases apply to the current
+branch: a single loss with next-frame unavailable and recovery, bursts and
+sustained loss followed by recovery, alternating losses, and a next-frame
+buffered control. Verify mono/stereo at 64/128, 64-sample raw in a 128-sample
+server timer (including a recovery in the second block), and a 128-sample
+raw client in a 64-sample server timer. The channel fixture now gates
+fade-specific tests on `RAW_FADE_IN_SAMPLES`, so the same harness can be
+overlaid on the earlier branch to compare pre-fade and post-fade PCM/timing.
+The probe overlay supports both old and new raw receive shapes. The client's
+`receive-raw` span includes its fade; the server's `receive-raw` span ends
+after queuing the fade, while its whole callback includes the actual fade
+after recorder export. Record that boundary difference, and do not treat
+server `receive-raw` as a measurement of the fade itself.
+
+The current branch QtTest passed 69 entries; the same harness overlaid on
+the pre-fade branch passed 65 and on pinned `main` with
+`CONFIG+=rawaudio_baseline` passed 57. These are Qt 6.11.2 release runs on
+Linux; each retained 52 timing JSONL files (not all callbacks or executable
+timing). The commands and logs are under
+`build/packet-loss-timing/runs/fade-20261231/{qt6,pre-fade,main}/`. The
+Python tooling suite passed 36 tests; pylint and C++ formatting passed.
+The instrumented builds for pinned `main` and the current branch passed
+under `fade-instrumented-20261231`; both client and server startup checks
+also passed. The initial attempts retained a tracked overlay mismatch and a
+porcelain-status marker failure before retrying.
+The build helper now explicitly updates tracked overlay files from the
+tooling checkout and preserves Git's leading status marker; unrelated
+tracked changes are still rejected.
+
+```sh
+repo=$PWD
+run=$repo/build/packet-loss-timing/runs/fade-20261231
+main=$repo/build/packet-loss-timing/sources/step1-20261221/main
+branch=$repo/build/packet-loss-timing/sources/step1-20261221/branch
+mkdir -p "$main/test" "$branch/test" "$run/qt6" "$run/pre-fade" "$run/main"
+cp test/rawaudio.pro test/tst_rawaudio.cpp test/rawaudio_receive.h "$main/test/"
+cp test/rawaudio.pro test/tst_rawaudio.cpp test/rawaudio_receive.h "$branch/test/"
+(cd "$run/qt6" && qmake "$repo/test/rawaudio.pro" CONFIG+=release && make -j2 && ./rawaudio-test)
+(cd "$run/pre-fade" && qmake "$branch/test/rawaudio.pro" CONFIG+=release && make -j2 && ./rawaudio-test)
+(cd "$run/main" && qmake "$main/test/rawaudio.pro" CONFIG+=release CONFIG+=rawaudio_baseline && make -j2 && ./rawaudio-test)
+python3 test/packet-loss-timing/build.py build --build-id fade-instrumented-20261231 --jobs 2 --mode instrumented --main bd8d053231096383f45b8700c796b5cc534de0b3 --branch e23e0602a89b9a7917ce6f72cadfb37d151451dc
+python3 test/packet-loss-timing/build.py check --build-id fade-instrumented-20261231 --dummy-pipewire
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/production.py test/packet-loss-timing/test_build.py
+clang-format --dry-run --Werror test/rawaudio_receive.h test/tst_rawaudio.cpp
+git diff --check
+```
+
 ## Agent hand-off and knowledge persistence
 
 - Read this plan before running commands, including the
@@ -307,6 +382,7 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Step 5 production-overlay build retry; pinned revisions | 2026-12-27 | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-boundaries2-20261227`; both built and passed startup |
 | Step 5 final instrumented build; pinned application revisions | 2026-12-27T15:29:51Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-final-20261227`; tooling checkout `496b204afb7208d464971295dbec0bd50579eca8` plus uncommitted Step 5 changes |
 | Step 5 tooling committed; Step 6 plan clarified (no build) | 2026-12-27T17:38:47Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `b79c9e0e3293d794f2c60959f86f13d4c7a6825c` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | Working checkout `b79c9e0e3293d794f2c60959f86f13d4c7a6825c` plus uncommitted plan; no new build |
+| Recovery fade-in: current and pre-fade QtTest; no new executable build | 2026-12-31 | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `fade-20261231`; current checkout plus uncommitted compatibility updates; historical pin `21f223aca84b787b179753817a9c7a8ffd6810d3` |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -1606,10 +1682,11 @@ concealment. Include a mixed raw/Opus workload as a control.
 The [reviewer’s follow-up](https://github.com/jamulussoftware/jamulus/pull/4042#discussion_r5064225047)
 is not a blocker for PR #4042. It reports a jump when the next raw frame had
 not arrived in time for the lost frame’s look-ahead. In
-[channel.cpp](../../src/channel.cpp#L661), the lost frame then interpolates
-towards zero, but the first recovered frame is copied unchanged. The
-[existing QtTest](../tst_rawaudio.cpp#L749) checks copying and concealment
-but does not assert the recovery boundary. The earlier
+[the pre-fade channel.cpp](https://github.com/jamulussoftware/jamulus/blob/21f223aca84b787b179753817a9c7a8ffd6810d3/src/channel.cpp),
+the lost frame interpolates towards zero, but the first recovered frame is
+copied unchanged. The current branch adds the fade described above; the
+[QtTest](../tst_rawaudio.cpp) checks the first recovered frame and a
+next-frame-buffered control. The earlier
 [review discussion](https://github.com/jamulussoftware/jamulus/pull/4042#discussion_r5006233757)
 explicitly left this limitation and cross-fading outside the original PR.
 
@@ -1633,12 +1710,16 @@ adjacent-sample trace. To investigate independently:
 - Keep the reported 19-second reproduction separate from the longer timing
   runs. The reviewer reports about 300 jumps and says a 16-sample fade-in of
   the first good frame removed them without adding delay; independently
-  reproduce before treating 16 samples as a requirement.
+  reproduce before treating 16 samples as a requirement. Compare the
+  pre-fade and current branch, as well as no-loss, and report jumps on the
+  client output and server mix separately from recorder input.
 - The proposed production follow-up should preserve ordinary packets and
   look-ahead interpolation, test reset/connection behaviour and assert that
   no delay is added. Keep it in its own PR; it is not Step 3 and does not
   replace the timing tests. Step 4’s comparable boundary remains `GetData()`
-  plus receive-side processing on both versions.
+  plus receive-side processing on both versions. The current branch has
+  implemented a fade; do not report it as merely a proposal or assume that
+  the reviewer's jump count verifies it.
 
 Use these server workloads in increasing order:
 

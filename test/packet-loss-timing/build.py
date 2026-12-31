@@ -112,6 +112,13 @@ def binary_path(build_id, name, instrumented=False):
     return OUTPUT / "bins" / build_id / binary_name(name, instrumented)
 
 
+def checkout_status(source, untracked):
+    """Read porcelain status without stripping the leading worktree marker."""
+    return subprocess.check_output(["git", "status", "--porcelain",
+                                    "--untracked-files=" + untracked], cwd=source,
+                                   text=True).splitlines()
+
+
 def source_path(build_id, name):
     """Return the isolated checkout and build directory."""
     return OUTPUT / "sources" / build_id / name
@@ -132,11 +139,10 @@ def overlay_hashes():
 def validate_overlay(source, hashes, install=False):
     """Validate isolated overlay contents and reject unrelated checkout changes."""
     allowed = set(hashes)
-    status = capture(["git", "status", "--porcelain", "--untracked-files=all"], source)
-    for line in status.splitlines():
+    for line in checkout_status(source, "all"):
         if line.startswith("?? ") and line[3:] in allowed:
             continue
-        if line.startswith(" M ") and line[3:] in PRODUCTION:
+        if line.startswith(" M ") and line[3:] in PRODUCTION | allowed:
             continue
         raise ValueError("checkout has unexpected changes: " + str(source) + ": " + line)
     directory = Path(__file__).resolve().parent
@@ -148,6 +154,9 @@ def validate_overlay(source, hashes, install=False):
         if not path.is_file():
             raise ValueError("missing probe overlay: " + str(path))
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if install and actual != expected and capture(["git", "ls-files", "--", target], source):
+            shutil.copy2(directory / OVERLAY[target], path)
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual != expected:
             raise ValueError("probe overlay hash mismatch: " + str(path))
     return sorted(allowed)
@@ -168,19 +177,20 @@ def checkout_revision(source, revision, log, overlay):
         run_logged(["git", "clone", "--quiet", "--shared", "--no-checkout", str(REPO),
                     str(source)], REPO, log)
     if overlay and (source / "Jamulus.pro").exists():
-        tracked = capture(["git", "status", "--porcelain", "--untracked-files=no"], source)
-        if tracked and (not set(line[3:] for line in tracked.splitlines()) <= PRODUCTION or
+        tracked = checkout_status(source, "no")
+        if tracked and (not set(line[3:] for line in tracked) <= PRODUCTION | set(overlay) or
                         capture(["git", "rev-parse", "HEAD"], source) != revision):
             raise ValueError("checkout has unexpected tracked changes: " + str(source))
-        if tracked:
+        if tracked and set(line[3:] for line in tracked) & PRODUCTION:
             production_overlay(source)
     if (not (source / "Jamulus.pro").exists()
             or capture(["git", "rev-parse", "HEAD"], source) != revision):
         run_logged(["git", "checkout", "--quiet", "--detach", revision], source, log)
     if not (source / "Jamulus.pro").exists():
         raise ValueError("checkout does not contain Jamulus.pro: " + str(source))
-    tracked = capture(["git", "status", "--porcelain", "--untracked-files=no"], source)
-    if tracked and not (overlay and set(line[3:] for line in tracked.splitlines()) <= PRODUCTION):
+    tracked = checkout_status(source, "no")
+    if tracked and not (overlay and
+                        set(line[3:] for line in tracked) <= PRODUCTION | set(overlay)):
         raise ValueError("checkout has tracked changes: " + str(source))
     if overlay:
         validate_overlay(source, overlay, install=True)

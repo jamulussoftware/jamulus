@@ -82,7 +82,8 @@ CJamClient::CJamClient ( const qint64 frame, const int _numChannels, const QStri
     wavFile = new QFile ( recordBaseDir.absoluteFilePath ( fileName ) );
     if ( !wavFile->open ( QFile::OpenMode ( QIODevice::OpenModeFlag::ReadWrite ) ) ) // need to allow rewriting headers
     {
-        throw CGenErr ( "Could not write to WAV file " + wavFile->fileName() );
+        delete wavFile;
+        throw CGenErr ( "Could not write to WAV file " + recordBaseDir.absoluteFilePath ( fileName ) );
     }
     out = new CWaveStream ( wavFile, numChannels );
 
@@ -444,7 +445,8 @@ void CJamRecorder::Start()
 
     if ( !currentSession )
     {
-        emit RecordingFailed ( error );
+        hasFailed = true;
+        emit RecordingFailed ( error, iRecordingAttempt );
         return;
     }
 
@@ -468,6 +470,18 @@ void CJamRecorder::OnEnd()
         delete currentSession;
         currentSession = nullptr;
     }
+}
+
+/**
+ * @brief CJamRecorder::OnStop End the recording and allow a new one after a failure
+ * @param iNextAttempt number of the next recording attempt
+ */
+void CJamRecorder::OnStop ( int iNextAttempt )
+{
+    OnEnd();
+
+    iRecordingAttempt = iNextAttempt;
+    hasFailed         = false;
 }
 
 /**
@@ -627,6 +641,12 @@ void CJamRecorder::OnFrame ( const int              iChID,
                              const int              numAudioChannels,
                              const CVector<int16_t> data )
 {
+    // Drop frames still queued from the failed recording
+    if ( hasFailed )
+    {
+        return;
+    }
+
     // Make sure we are ready
     if ( !isRecording )
     {
@@ -639,9 +659,26 @@ void CJamRecorder::OnFrame ( const int              iChID,
         return;
     }
 
+    QString error;
+
     // needs to be after Start() as that also locks
     {
         QMutexLocker mutexLocker ( &ChIdMutex );
-        currentSession->Frame ( iChID, name, address, numAudioChannels, data, iServerFrameSizeSamples );
+        try
+        {
+            currentSession->Frame ( iChID, name, address, numAudioChannels, data, iServerFrameSizeSamples );
+        }
+        catch ( const CGenErr& err )
+        {
+            error = err.GetErrorText();
+        }
+    }
+
+    if ( !error.isEmpty() )
+    {
+        // Needs to be after the lock is released as OnEnd() also locks
+        OnEnd();
+        hasFailed = true;
+        emit RecordingFailed ( error, iRecordingAttempt );
     }
 }

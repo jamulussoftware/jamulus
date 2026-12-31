@@ -69,12 +69,13 @@ public:
     ERecorderState GetRecorderState();
 
 private:
-    void OnRecordingFailed ( QString error );
+    void OnRecordingFailed ( QString error, int iFailedAttempt );
 
     CServer* pServer;
 
     bool     bRecorderInitialised;
     bool     bEnableRecording;
+    int      iRecordingAttempt;
     QString  strRecordingDir;
     QThread* pthJamRecorder;
 
@@ -83,7 +84,7 @@ private:
 
 signals:
     void RestartRecorder();
-    void StopRecorder();
+    void StopRecorder ( int iNextAttempt );
     void RecordingSessionStarted ( QString sessionDir );
     void EndRecorderThread();
     void Stopped();

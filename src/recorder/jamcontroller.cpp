@@ -52,6 +52,7 @@ CJamController::CJamController ( CServer* pNServer ) :
     pServer ( pNServer ),
     bRecorderInitialised ( false ),
     bEnableRecording ( false ),
+    iRecordingAttempt ( 0 ),
     strRecordingDir ( "" ),
     pthJamRecorder ( nullptr ),
     pJamRecorder ( nullptr )
@@ -85,12 +86,12 @@ void CJamController::SetEnableRecording ( bool bNewEnableRecording, bool isRunni
 
         if ( !bEnableRecording )
         {
-            emit StopRecorder();
+            emit StopRecorder ( ++iRecordingAttempt );
         }
         else if ( !isRunning )
         {
             // This dirty hack is for the GUI.  It doesn't care.
-            emit StopRecorder();
+            emit StopRecorder ( ++iRecordingAttempt );
         }
     }
 }
@@ -111,7 +112,7 @@ void CJamController::SetRecordingDir ( QString newRecordingDir, int iServerFrame
 
     if ( !newRecordingDir.isEmpty() )
     {
-        pJamRecorder         = new recorder::CJamRecorder ( newRecordingDir, iServerFrameSizeSamples );
+        pJamRecorder         = new recorder::CJamRecorder ( newRecordingDir, iServerFrameSizeSamples, ++iRecordingAttempt );
         strRecorderErrMsg    = pJamRecorder->Init();
         bRecorderInitialised = ( strRecorderErrMsg == QString() );
         bEnableRecording     = bRecorderInitialised && !bDisableRecording;
@@ -155,7 +156,7 @@ void CJamController::SetRecordingDir ( QString newRecordingDir, int iServerFrame
         // from the controller to the recorder
         QObject::connect ( this, &CJamController::RestartRecorder, pJamRecorder, &CJamRecorder::OnTriggerSession );
 
-        QObject::connect ( this, &CJamController::StopRecorder, pJamRecorder, &CJamRecorder::OnEnd );
+        QObject::connect ( this, &CJamController::StopRecorder, pJamRecorder, &CJamRecorder::OnStop );
 
         QObject::connect ( this,
                            &CJamController::EndRecorderThread,
@@ -185,8 +186,16 @@ void CJamController::SetRecordingDir ( QString newRecordingDir, int iServerFrame
     }
 }
 
-void CJamController::OnRecordingFailed ( QString error )
+void CJamController::OnRecordingFailed ( QString error, int iFailedAttempt )
 {
+    qWarning() << "Recording failed:" << error;
+
+    if ( iFailedAttempt != iRecordingAttempt )
+    {
+        // Recording has been stopped since this failure
+        return;
+    }
+
     if ( !bEnableRecording )
     {
         // Recording has already been stopped, possibly
@@ -194,7 +203,6 @@ void CJamController::OnRecordingFailed ( QString error )
         return;
     }
     strRecorderErrMsg = error;
-    qWarning() << "Could not start recording:" << error;
     // Turn off recording until it is manually re-enabled via UI or signals.
     // This needs to be done from the CServer side to cover all relevant
     // state.

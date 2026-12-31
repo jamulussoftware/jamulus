@@ -445,7 +445,8 @@ void CJamRecorder::Start()
 
     if ( !currentSession )
     {
-        emit RecordingFailed ( error );
+        hasFailed = true;
+        emit RecordingFailed ( error, iRecordingAttempt );
         return;
     }
 
@@ -469,6 +470,18 @@ void CJamRecorder::OnEnd()
         delete currentSession;
         currentSession = nullptr;
     }
+}
+
+/**
+ * @brief CJamRecorder::OnStop End the recording and allow a new one after a failure
+ * @param iNextAttempt number of the next recording attempt
+ */
+void CJamRecorder::OnStop ( int iNextAttempt )
+{
+    OnEnd();
+
+    iRecordingAttempt = iNextAttempt;
+    hasFailed         = false;
 }
 
 /**
@@ -628,6 +641,12 @@ void CJamRecorder::OnFrame ( const int              iChID,
                              const int              numAudioChannels,
                              const CVector<int16_t> data )
 {
+    // Drop frames still queued from the failed recording
+    if ( hasFailed )
+    {
+        return;
+    }
+
     // Make sure we are ready
     if ( !isRecording )
     {
@@ -659,6 +678,7 @@ void CJamRecorder::OnFrame ( const int              iChID,
     {
         // Needs to be after the lock is released as OnEnd() also locks
         OnEnd();
-        emit RecordingFailed ( error );
+        hasFailed = true;
+        emit RecordingFailed ( error, iRecordingAttempt );
     }
 }

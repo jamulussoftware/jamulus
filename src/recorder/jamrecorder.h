@@ -176,10 +176,12 @@ class CJamRecorder : public QObject
     Q_OBJECT
 
 public:
-    CJamRecorder ( const QString strRecordingBaseDir, const int iServerFrameSizeSamples ) :
+    CJamRecorder ( const QString strRecordingBaseDir, const int iServerFrameSizeSamples, const int iRecordingAttempt ) :
         recordBaseDir ( strRecordingBaseDir ),
         iServerFrameSizeSamples ( iServerFrameSizeSamples ),
+        iRecordingAttempt ( iRecordingAttempt ),
         isRecording ( false ),
+        hasFailed ( false ),
         currentSession ( nullptr )
     {}
 
@@ -203,19 +205,27 @@ private:
 
     QDir         recordBaseDir;
     int          iServerFrameSizeSamples;
+    int          iRecordingAttempt;
     bool         isRecording;
+    bool         hasFailed;
     CJamSession* currentSession;
     QMutex       ChIdMutex;
 
 signals:
     void RecordingSessionStarted ( QString sessionDir );
-    void RecordingFailed ( QString error );
+    void RecordingFailed ( QString error, int iFailedAttempt );
 
 public slots:
     /**
      * @brief Handle last client leaving the server, ends the recording.
      */
     void OnEnd();
+
+    /**
+     * @brief Handle recording being stopped by the controller.
+     * @param iNextAttempt number of the next recording attempt
+     */
+    void OnStop ( int iNextAttempt );
 
     /**
      * @brief Handle request to end one session and start a new one.

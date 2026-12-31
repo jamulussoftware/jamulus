@@ -29,7 +29,10 @@ inline EGetDataStat GetRawAudio ( CChannel& Channel, CVector<uint8_t>& vecbyData
         memset ( psFrame, 0, iNumBytes );
     }
 #else
-    Channel.ProcessRawAudio ( psFrame, iNumSamples, iNumCh, pbyData );
+    if ( Channel.ProcessRawAudio ( psFrame, iNumSamples, iNumCh, pbyData ) )
+    {
+        CChannel::FadeInRawAudio ( psFrame, iNumSamples, iNumCh );
+    }
 #endif
 
     return eStatus;

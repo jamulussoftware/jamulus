@@ -1733,7 +1733,10 @@ void CClient::ProcessAudioDataIntern ( CVector<int16_t>& vecsStereoSndCrd )
         }
         else if ( bRawAudioIsSupported )
         {
-            Channel.ProcessRawAudio ( &vecsStereoSndCrd[j], iOPUSFrameSizeSamples, iNumAudioChannels, pCurCodedData );
+            if ( Channel.ProcessRawAudio ( &vecsStereoSndCrd[j], iOPUSFrameSizeSamples, iNumAudioChannels, pCurCodedData ) )
+            {
+                CChannel::FadeInRawAudio ( &vecsStereoSndCrd[j], iOPUSFrameSizeSamples, iNumAudioChannels );
+            }
         }
     }
 

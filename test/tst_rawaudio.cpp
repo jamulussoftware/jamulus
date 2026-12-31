@@ -21,8 +21,12 @@
 class CRawAudioChannel : public CChannel
 {
 public:
-    CRawAudioChannel ( const int iNumSamples, const int iNumCh, const bool bUseSequence = true, const int iJitterFrames = 4 ) :
-        CChannel ( false ),
+    CRawAudioChannel ( const int  iNumSamples,
+                       const int  iNumCh,
+                       const bool bUseSequence  = true,
+                       const int  iJitterFrames = 4,
+                       const bool bIsServer     = false ) :
+        CChannel ( bIsServer ),
         iBytes ( iNumSamples * iNumCh * sizeof ( int16_t ) ),
         iSamples ( iNumSamples ),
         iChannels ( iNumCh ),
@@ -35,6 +39,15 @@ public:
         bDoAutoSockBufSize     = false;
         SockBuf.Init ( iBytes, iJitterFrames, bUseSequence );
         ResetTimeOutCounter();
+    }
+
+    // as the client uses it: fade in at once
+    void ProcessRawAudio ( int16_t* psFrame, const int iNumSamples, const int iNumCh, const uint8_t* pbyData )
+    {
+        if ( CChannel::ProcessRawAudio ( psFrame, iNumSamples, iNumCh, pbyData ) )
+        {
+            FadeInRawAudio ( psFrame, iNumSamples, iNumCh );
+        }
     }
 
     bool Put ( const int16_t* psFrame, const uint8_t iSequence )
@@ -181,6 +194,7 @@ struct STimingEvent
     int  iFrame;
     bool bPresent;
     bool bNextBuffered;
+    bool bFadeIn;
 };
 
 class CTimingChannel
@@ -208,7 +222,7 @@ public:
     STimingEvent Prepare ( const int iFrame )
     {
         const int    iPhase = iFrame % iTimingPeriod;
-        STimingEvent Event  = { iGetFrame, true, false };
+        STimingEvent Event  = { iGetFrame, true, false, false };
 
         if ( eCase == TIMING_SINGLE_BUFFERED || eCase == TIMING_SINGLE_UNAVAILABLE )
         {
@@ -286,6 +300,10 @@ public:
         {
             Put ( iGetFrame );
         }
+
+        // the first frame received after a gap that ended in silence is faded in
+        Event.bFadeIn   = Event.bPresent && bEndedInSilence;
+        bEndedInSilence = !Event.bPresent && !Event.bNextBuffered;
         return Event;
     }
 
@@ -316,6 +334,12 @@ public:
                     iExpected       = ( iFrom * ( iNumSamples - i ) + iTo * ( i + 1 ) ) / ( iNumSamples + 1 );
 #endif
                 }
+#ifndef RAWAUDIO_BASELINE
+                else if ( Event.bFadeIn && i < RAW_FADE_IN_SAMPLES )
+                {
+                    iExpected = iExpected * ( i + 1 ) / RAW_FADE_IN_SAMPLES;
+                }
+#endif
                 if ( vecsOutput[i * iNumCh + iCh] != iExpected )
                 {
                     return false;
@@ -334,6 +358,7 @@ public:
     int              iQueuedThrough;
     bool             bFullPutRejected;
     bool             bPrepared;
+    bool             bEndedInSilence = false;
     CVector<int16_t> vecsOutput;
     CVector<int16_t> vecsPacket;
 
@@ -387,7 +412,11 @@ private slots:
     void InterpolateFrameSizes();
     void CopyAndConcealRawFrames();
     void FadeToSilence();
+    void FadeInAfterSilence();
+    void NoFadeInAfterInterpolation();
+    void FadeInLeftToCaller();
     void ResetRawHistory();
+    void ResetFadeIn();
     void PeekNextFrame();
     void PeekWithoutSequenceNumbers();
 #endif
@@ -502,7 +531,16 @@ void CTestRawAudio::ReceiveWithoutSequenceNumbers()
                 }
             }
 
+#ifndef RAWAUDIO_BASELINE
+            for ( int i = 0; i < RAW_FADE_IN_SAMPLES * iNumCh; i++ )
+            {
+                vecsPacket[i] = static_cast<int16_t> ( 1200 * ( i / iNumCh + 1 ) / RAW_FADE_IN_SAMPLES );
+            }
+            CVector<int16_t> vecsSent ( iNumSamples * iNumCh, 1200 );
+            QVERIFY ( Channel.Put ( &vecsSent[0], 1 ) );
+#else
             QVERIFY ( Channel.Put ( &vecsPacket[0], 1 ) );
+#endif
             QCOMPARE ( Channel.Receive ( &vecsFrame[0] ), GS_BUFFER_OK );
             QVERIFY ( memcmp ( &vecsFrame[0], &vecsPacket[0], iNumSamples * iNumCh * sizeof ( int16_t ) ) == 0 );
         }
@@ -815,6 +853,80 @@ void CTestRawAudio::FadeToSilence()
     }
 }
 
+void CTestRawAudio::FadeInAfterSilence()
+{
+    for ( int iNumCh = 1; iNumCh <= 2; iNumCh++ )
+    {
+        for ( int iNumSamples : { 2, SYSTEM_FRAME_SIZE_SAMPLES, DOUBLE_SYSTEM_FRAME_SIZE_SAMPLES } )
+        {
+            CRawAudioChannel Channel ( iNumSamples, iNumCh );
+            CVector<int16_t> vecsFrame ( iNumCh * iNumSamples, -1 );
+            CVector<int16_t> vecsPacket ( iNumCh * iNumSamples, 0 );
+            const int16_t    sSample[2] = { 32767, -32768 };
+            const int        iFadeLen   = std::min ( iNumSamples, RAW_FADE_IN_SAMPLES );
+
+            for ( int i = 0; i < vecsPacket.Size(); i++ )
+            {
+                vecsPacket[i] = sSample[i % iNumCh];
+            }
+
+            // the next frame has not arrived, so the lost frame ends in silence
+            QVERIFY ( !Channel.Get ( &vecsFrame[0] ) );
+            Channel.ProcessRawAudio ( &vecsFrame[0], iNumSamples, iNumCh, nullptr );
+
+            // only the first received frame is faded in, and it reaches full level
+            for ( int iFrame = 0; iFrame < 2; iFrame++ )
+            {
+                Channel.ProcessRawAudio ( &vecsFrame[0], iNumSamples, iNumCh, reinterpret_cast<const uint8_t*> ( &vecsPacket[0] ) );
+
+                for ( int i = 0; i < iNumSamples; i++ )
+                {
+                    for ( int iCh = 0; iCh < iNumCh; iCh++ )
+                    {
+                        const int iGain = ( iFrame == 0 ) ? std::min ( i + 1, iFadeLen ) : iFadeLen;
+                        QCOMPARE ( vecsFrame[i * iNumCh + iCh], static_cast<int16_t> ( sSample[iCh] * iGain / iFadeLen ) );
+                    }
+                }
+            }
+        }
+    }
+}
+
+void CTestRawAudio::NoFadeInAfterInterpolation()
+{
+    CRawAudioChannel Channel ( 2, 1 );
+    int16_t          sFrame[2] = {};
+    const int16_t    sNext[2]  = { 1000, -1000 };
+
+    // two frames are lost, the next frame arrives before the second one is concealed
+    QVERIFY ( !Channel.Get ( sFrame ) );
+    Channel.ProcessRawAudio ( sFrame, 2, 1, nullptr );
+    QVERIFY ( Channel.Put ( sNext, 2 ) );
+    QVERIFY ( !Channel.Get ( sFrame ) );
+    Channel.ProcessRawAudio ( sFrame, 2, 1, nullptr );
+
+    QVERIFY ( Channel.Get ( sFrame ) );
+    Channel.ProcessRawAudio ( sFrame, 2, 1, reinterpret_cast<const uint8_t*> ( sNext ) );
+    QCOMPARE ( sFrame[0], sNext[0] );
+    QCOMPARE ( sFrame[1], sNext[1] );
+}
+
+void CTestRawAudio::FadeInLeftToCaller()
+{
+    CRawAudioChannel Channel ( 2, 1, true, 4, true );
+    int16_t          sFrame[2] = {};
+    const int16_t    sNext[2]  = { 1000, -1000 };
+    const uint8_t*   pbyNext   = reinterpret_cast<const uint8_t*> ( sNext );
+
+    // the recorder takes the frame before it is faded in
+    QVERIFY ( !Channel.Get ( sFrame ) );
+    QVERIFY ( !Channel.CChannel::ProcessRawAudio ( sFrame, 2, 1, nullptr ) );
+    QVERIFY ( Channel.CChannel::ProcessRawAudio ( sFrame, 2, 1, pbyNext ) );
+    QCOMPARE ( sFrame[0], sNext[0] );
+    QCOMPARE ( sFrame[1], sNext[1] );
+    QVERIFY ( !Channel.CChannel::ProcessRawAudio ( sFrame, 2, 1, pbyNext ) );
+}
+
 void CTestRawAudio::ResetRawHistory()
 {
     CRawAudioChannel Channel ( 2, 2 );
@@ -832,6 +944,40 @@ void CTestRawAudio::ResetRawHistory()
     QCOMPARE ( sFrame[1], int16_t ( -10 ) );
     QCOMPARE ( sFrame[2], int16_t ( 20 ) );
     QCOMPARE ( sFrame[3], int16_t ( -20 ) );
+}
+
+void CTestRawAudio::ResetFadeIn()
+{
+    const int16_t sNext[2] = { 1000, -1000 };
+
+    for ( int iReset = 0; iReset < 3; iReset++ )
+    {
+        CRawAudioChannel Channel ( 2, 1, true, 4, iReset == 2 ); // only a server acts on received transport properties
+        int16_t          sFrame[2] = {};
+
+        QVERIFY ( !Channel.Get ( sFrame ) );
+        Channel.ProcessRawAudio ( sFrame, 2, 1, nullptr );
+
+        switch ( iReset )
+        {
+        case 0:
+            Channel.SetEnable ( false );
+            break;
+
+        case 1:
+            Channel.SetAudioStreamProperties ( CT_OPUS, 8, FRAME_SIZE_FACTOR_PREFERRED, 2 );
+            break;
+
+        default:
+            Channel.OnNetTranspPropsReceived (
+                CNetworkTransportProps ( 9, FRAME_SIZE_FACTOR_PREFERRED, 2, SYSTEM_SAMPLE_RATE_HZ, CT_OPUS, NF_WITH_COUNTER, 0 ) );
+            break;
+        }
+
+        Channel.ProcessRawAudio ( sFrame, 2, 1, reinterpret_cast<const uint8_t*> ( sNext ) );
+        QCOMPARE ( sFrame[0], sNext[0] );
+        QCOMPARE ( sFrame[1], sNext[1] );
+    }
 }
 
 void CTestRawAudio::PeekNextFrame()

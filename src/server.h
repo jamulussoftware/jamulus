@@ -285,6 +285,7 @@ protected:
     CVector<int>              vecNumAudioChannels;
     CVector<int>              vecNumFrameSizeConvBlocks;
     CVector<int>              vecUseDoubleSysFraSizeConvBuf;
+    CVector<int>              veciRawFadeInPos; // sample position in "vecvecsData" to fade in from, or -1
     CVector<EAudComprType>    vecAudioComprType;
     CVector<CVector<int16_t>> vecvecsSendData;
     CVector<CVector<float>>   vecvecfIntermediateProcBuf;

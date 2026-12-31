@@ -163,8 +163,8 @@ void CChannel::SetEnable ( const bool bNEnStat )
     // if channel is not enabled, reset time out count and protocol
     if ( !bNEnStat )
     {
-        iConTimeOut       = 0;
-        sLastRawSample[0] = sLastRawSample[1] = 0;
+        iConTimeOut = 0;
+        ResetRawAudioHistory();
         Protocol.Reset();
     }
 }
@@ -230,7 +230,7 @@ void CChannel::SetAudioStreamProperties ( const EAudComprType eNewAudComprType,
         {
             if ( bResetRawSamples )
             {
-                sLastRawSample[0] = sLastRawSample[1] = 0;
+                ResetRawAudioHistory();
             }
 
             // init socket buffer
@@ -506,7 +506,7 @@ void CChannel::OnNetTranspPropsReceived ( CNetworkTransportProps NetworkTranspor
             {
                 if ( bResetRawSamples )
                 {
-                    sLastRawSample[0] = sLastRawSample[1] = 0;
+                    ResetRawAudioHistory();
                 }
 
                 // update socket buffer (the network block size is a multiple of the
@@ -658,25 +658,28 @@ EPutDataStat CChannel::PutAudioData ( const CVector<uint8_t>& vecbyData, const i
     return eRet;
 }
 
-void CChannel::ProcessRawAudio ( int16_t* psFrame, const int iNumSamples, const int iNumCh, const uint8_t* pbyData )
+bool CChannel::ProcessRawAudio ( int16_t* psFrame, const int iNumSamples, const int iNumCh, const uint8_t* pbyData )
 {
     if ( ( iNumSamples <= 0 ) || ( iNumCh != 1 && iNumCh != 2 ) )
     {
-        return;
+        return false;
     }
 
-    const int iNumBytes = iNumSamples * iNumCh * static_cast<int> ( sizeof ( int16_t ) );
+    bool      bNeedsFadeIn = false;
+    const int iNumBytes    = iNumSamples * iNumCh * static_cast<int> ( sizeof ( int16_t ) );
 
     if ( pbyData != nullptr )
     {
         memcpy ( psFrame, pbyData, iNumBytes );
+
+        bNeedsFadeIn = bRawFadeIn.exchange ( false, std::memory_order_relaxed );
     }
     else
     {
         int16_t sTo[2] = { 0, 0 };
 
         // Only a valid buffered frame overwrites the zero endpoints.
-        PeekNextRawSamples ( sTo, iNumCh );
+        bRawFadeIn.store ( !PeekNextRawSamples ( sTo, iNumCh ), std::memory_order_relaxed );
 
         for ( int iCh = 0; iCh < iNumCh; iCh++ )
         {
@@ -696,6 +699,22 @@ void CChannel::ProcessRawAudio ( int16_t* psFrame, const int iNumSamples, const 
     for ( int iCh = 0; iCh < iNumCh; iCh++ )
     {
         sLastRawSample[iCh].store ( psFrame[iLast + iCh], std::memory_order_relaxed );
+    }
+
+    return bNeedsFadeIn;
+}
+
+void CChannel::FadeInRawAudio ( int16_t* psFrame, const int iNumSamples, const int iNumCh )
+{
+    // short enough to keep the attack of a note that starts in this frame
+    const int iFadeLen = std::min ( iNumSamples, RAW_FADE_IN_SAMPLES );
+
+    for ( int i = 0; i < iFadeLen; i++ )
+    {
+        for ( int iCh = 0; iCh < iNumCh; iCh++ )
+        {
+            psFrame[i * iNumCh + iCh] = static_cast<int16_t> ( psFrame[i * iNumCh + iCh] * ( i + 1 ) / iFadeLen );
+        }
     }
 }
 

@@ -41,14 +41,19 @@ public:
         ResetTimeOutCounter();
     }
 
-    // as the client uses it: fade in at once
+#ifndef RAWAUDIO_BASELINE
     void ProcessRawAudio ( int16_t* psFrame, const int iNumSamples, const int iNumCh, const uint8_t* pbyData )
     {
+#    ifdef RAW_FADE_IN_SAMPLES
         if ( CChannel::ProcessRawAudio ( psFrame, iNumSamples, iNumCh, pbyData ) )
         {
             FadeInRawAudio ( psFrame, iNumSamples, iNumCh );
         }
+#    else
+        CChannel::ProcessRawAudio ( psFrame, iNumSamples, iNumCh, pbyData );
+#    endif
     }
+#endif
 
     bool Put ( const int16_t* psFrame, const uint8_t iSequence )
     {
@@ -334,7 +339,7 @@ public:
                     iExpected       = ( iFrom * ( iNumSamples - i ) + iTo * ( i + 1 ) ) / ( iNumSamples + 1 );
 #endif
                 }
-#ifndef RAWAUDIO_BASELINE
+#if defined( RAW_FADE_IN_SAMPLES ) && !defined( RAWAUDIO_BASELINE )
                 else if ( Event.bFadeIn && i < RAW_FADE_IN_SAMPLES )
                 {
                     iExpected = iExpected * ( i + 1 ) / RAW_FADE_IN_SAMPLES;
@@ -412,11 +417,15 @@ private slots:
     void InterpolateFrameSizes();
     void CopyAndConcealRawFrames();
     void FadeToSilence();
+#    if defined( RAW_FADE_IN_SAMPLES ) && !defined( RAWAUDIO_BASELINE )
     void FadeInAfterSilence();
     void NoFadeInAfterInterpolation();
     void FadeInLeftToCaller();
+#    endif
     void ResetRawHistory();
+#    if defined( RAW_FADE_IN_SAMPLES ) && !defined( RAWAUDIO_BASELINE )
     void ResetFadeIn();
+#    endif
     void PeekNextFrame();
     void PeekWithoutSequenceNumbers();
 #endif
@@ -531,7 +540,7 @@ void CTestRawAudio::ReceiveWithoutSequenceNumbers()
                 }
             }
 
-#ifndef RAWAUDIO_BASELINE
+#if defined( RAW_FADE_IN_SAMPLES ) && !defined( RAWAUDIO_BASELINE )
             for ( int i = 0; i < RAW_FADE_IN_SAMPLES * iNumCh; i++ )
             {
                 vecsPacket[i] = static_cast<int16_t> ( 1200 * ( i / iNumCh + 1 ) / RAW_FADE_IN_SAMPLES );
@@ -853,6 +862,7 @@ void CTestRawAudio::FadeToSilence()
     }
 }
 
+#    if defined( RAW_FADE_IN_SAMPLES ) && !defined( RAWAUDIO_BASELINE )
 void CTestRawAudio::FadeInAfterSilence()
 {
     for ( int iNumCh = 1; iNumCh <= 2; iNumCh++ )
@@ -926,6 +936,7 @@ void CTestRawAudio::FadeInLeftToCaller()
     QCOMPARE ( sFrame[1], sNext[1] );
     QVERIFY ( !Channel.CChannel::ProcessRawAudio ( sFrame, 2, 1, pbyNext ) );
 }
+#    endif
 
 void CTestRawAudio::ResetRawHistory()
 {
@@ -946,6 +957,7 @@ void CTestRawAudio::ResetRawHistory()
     QCOMPARE ( sFrame[3], int16_t ( -20 ) );
 }
 
+#    if defined( RAW_FADE_IN_SAMPLES ) && !defined( RAWAUDIO_BASELINE )
 void CTestRawAudio::ResetFadeIn()
 {
     const int16_t sNext[2] = { 1000, -1000 };
@@ -979,6 +991,7 @@ void CTestRawAudio::ResetFadeIn()
         QCOMPARE ( sFrame[1], sNext[1] );
     }
 }
+#    endif
 
 void CTestRawAudio::PeekNextFrame()
 {

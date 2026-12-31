@@ -84,6 +84,11 @@ void CJamController::SetEnableRecording ( bool bNewEnableRecording, bool isRunni
         // the requested state is the result
         bEnableRecording = bNewEnableRecording;
 
+        if ( bEnableRecording )
+        {
+            strRecorderErrMsg = QString();
+        }
+
         if ( !bEnableRecording )
         {
             emit StopRecorder ( ++iRecordingAttempt );
@@ -198,8 +203,7 @@ void CJamController::OnRecordingFailed ( QString error, int iFailedAttempt )
 
     if ( !bEnableRecording )
     {
-        // Recording has already been stopped, possibly
-        // by a previous OnRecordingFailed call from another client/thread.
+        // The recording directory has been cleared since this failure
         return;
     }
     strRecorderErrMsg = error;

@@ -630,10 +630,10 @@ void CServerDlg::OnStopRecorder()
     {
         QMessageBox::warning ( this,
                                APP_NAME,
-                               tr ( "Recorder failed to start. "
+                               tr ( "Recording failed. "
                                     "Please check available disk space and permissions and try again. "
-                                    "Error: " ) +
-                                   pServer->GetRecorderErrMsg() );
+                                    "Error: %1" )
+                                   .arg ( pServer->GetRecorderErrMsg() ) );
     }
 }
 

@@ -639,9 +639,25 @@ void CJamRecorder::OnFrame ( const int              iChID,
         return;
     }
 
+    QString error;
+
     // needs to be after Start() as that also locks
     {
         QMutexLocker mutexLocker ( &ChIdMutex );
-        currentSession->Frame ( iChID, name, address, numAudioChannels, data, iServerFrameSizeSamples );
+        try
+        {
+            currentSession->Frame ( iChID, name, address, numAudioChannels, data, iServerFrameSizeSamples );
+        }
+        catch ( const CGenErr& err )
+        {
+            error = err.GetErrorText();
+        }
+    }
+
+    if ( !error.isEmpty() )
+    {
+        // Needs to be after the lock is released as OnEnd() also locks
+        OnEnd();
+        emit RecordingFailed ( error );
     }
 }

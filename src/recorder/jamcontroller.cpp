@@ -193,7 +193,7 @@ void CJamController::SetRecordingDir ( QString newRecordingDir, int iServerFrame
 
 void CJamController::OnRecordingFailed ( QString error, int iFailedAttempt )
 {
-    qWarning() << "Recording failed:" << error;
+    qCritical() << "Recording failed:" << error;
 
     if ( iFailedAttempt != iRecordingAttempt )
     {

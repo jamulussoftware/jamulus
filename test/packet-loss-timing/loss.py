@@ -351,17 +351,22 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
 
     def __init__(self, name, binary, directory, args, environment):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         super().__init__(name, binary, directory, args, environment)
-        directions = DIRECTIONS if args.direction == "both" else (args.direction,)
+        directions = (() if args.direction == "none" else
+                      DIRECTIONS if args.direction == "both" else (args.direction,))
         self.schedule = LossSchedule(directions, args.schedule, args.mode)
         self.loss_log = None
         self.events = []
         self.echo = []
         self.audio_samples = {direction: {} for direction in DIRECTIONS}
-        self.single_targets = {direction: {group[0] for group in args.schedule if len(group) < 4}
+        self.single_targets = {direction: {value for group in args.schedule for value in group
+                                           if len(group) < 4 or
+                                           getattr(args, "matrix", False)}
                                for direction in directions}
         self.echo_until = 0
         self.pending = []
         self.delay_next = {}
+        self.measured = False
+        self.measured_start = self.measured_end = None
 
     def jack_command(self, jack_name):
         """Capture per-callback signal levels when checking client receive loss."""
@@ -373,7 +378,12 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
         targets = self.single_targets.get(direction, set())
         timestamp = decision["timestamp_ns"]
         sequence = decision.get("sequences", [decision["sequence"]])[index]
-        if sequence in targets or any((target - sequence) % 256 in (1, 255) for target in targets):
+        if (sequence in targets or  # pylint: disable=too-many-boolean-expressions
+                any((target - sequence) % 256 in (1, 255) or
+                    (getattr(self.args, "matrix", False) and (target - sequence) % 256 == 254)
+                    for target in targets) or
+                (getattr(self.args, "recording", False) and not targets and self.schedule.armed
+                 and direction == "client_to_server" and len(self.audio_samples[direction]) < 3)):
             positions = sample_positions(self.transport["samples"])
             base = self.transport["base_size"]
             record = {"sequence": sequence, "positions": positions,
@@ -382,6 +392,9 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
                       "peak": smoke.signal(data[index * base:(index + 1) * base - 1],
                                            self.transport["channels"])["peak"],
                       "available": decision["action"] == "forward", "timestamp_ns": timestamp}
+            if getattr(self.args, "matrix", False):
+                pcm = data[index * base:(index + 1) * base - self.transport["flags"]]
+                record["pcm"] = list(struct.unpack("=" + "h" * (len(pcm) // 2), pcm))
             self.audio_samples[direction].setdefault(sequence, []).append(record)
         if (decision["action"] == "drop" and direction == "client_to_server" and
                 sequence in targets):
@@ -459,16 +472,31 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
             return
         super().forward(data, direction, packet_log)
 
+    def end_measurement(self):
+        """Sample the last measured instant before recording the end boundary."""
+        if self.sampler:
+            self.sampler.sample(self.processes, force=True)
+        self.measured = False
+        self.measured_end = time.monotonic_ns()
+
     def run(self, stack, packet_log):
         """Wait for raw and JACK, warm up, then exercise the fixed schedule."""
         self.start(stack, packet_log)
         self.wait_connected(packet_log)
         self.observe_for(packet_log, self.args.warmup)
         self.schedule.arm()
+        self.measured = True
+        self.measured_start = time.monotonic_ns()
+        if self.sampler:
+            self.sampler.sample(self.processes, force=True)
         self.loss_log.write(json.dumps({"armed": True, "timestamp_ns": time.monotonic_ns(),
                                         "directions": self.schedule.directions,
-                                        "groups": self.schedule.groups}) + "\n")
+                                        "groups": self.schedule.groups,
+                                        "action": "arm" if self.schedule.groups
+                                        else "no-selection",
+                                        "schedule_id": self.args.schedule_id}) + "\n")
         self.observe_for(packet_log, self.args.duration)
+        self.end_measurement()
         last = max((event["timestamp_ns"] for event in self.events
                     if event.get("action") == "drop"), default=None)
         while last is not None:
@@ -483,7 +511,7 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
             last = latest
         return {name: direction.summary() for name, direction in self.directions.items()}
 
-    def single_verification(self, direction, sequence, timestamp, frames):
+    def single_verification(self, direction, sequence, timestamp, frames, group_context=None):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         """Verify a single selected loss against receiver PCM."""
         audio = self.audio_samples[direction]
         selected = next((record for record in audio.get(sequence, [])
@@ -499,11 +527,17 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
                          None)
         previous = previous if previous and previous["available"] else None
         following = following if following and following["available"] else None
+        if group_context is not None:
+            previous = group_context["previous"]
+            if group_context["following_selected"]:
+                following = None
         records = self.echo if direction == "client_to_server" else frames
         gain = [1] * self.transport["channels"]
         if direction == "client_to_server":
             gain = echo_gain(records, timestamp, selected["peak"])
-        result = receiver_match(selected, previous, following, records, gain, self.name)
+        endpoint = "server" if direction == "client_to_server" else "client"
+        name = getattr(self.args, "pair_names", {}).get(endpoint, self.name)
+        result = receiver_match(selected, previous, following, records, gain, name)
         result["gain"] = gain
         result["receiver"] = ("server echo before reverse loss" if direction == "client_to_server"
                               else "client JACK output")
@@ -511,17 +545,17 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
                                   getattr(self.args, "delay_next", 0) > 0)
         result["recovery"] = recovery
         recovery["expected_for_revision"] = recovery_expected(
-            self.name, getattr(self.args, "pre_fade", False), result, recovery,
+            name, getattr(self.args, "pre_fade", False), result, recovery,
             getattr(self.args, "delay_next", 0) > 0)
         if recovery["expected_for_revision"] is False:
             result["passed"] = False
             result["reason"] = "recovery did not match the revision's expected behaviour"
-        if not recovery["passed"] and len(self.schedule.groups) == 1:
+        if not recovery["passed"] and len(self.schedule.groups) == 1 and group_context is None:
             result["passed"] = False
             result["reason"] = recovery["reason"]
         return result
 
-    def group_verification(self, direction, index, frames, result):
+    def group_verification(self, direction, index, frames, result):  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
         """Verify a schedule group, including multiple groups in one datagram."""
         group = self.schedule.groups[index]
         events = [event for event in self.events if event.get("direction") == direction]
@@ -529,12 +563,98 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
                    index in event.get("groups", [event.get("group")])]
         if not dropped:
             return
-        selected = sorted(value for event in dropped for value in event["selected"]
-                          if value in group)
+        selected = [value for value in group
+                    if any(value in event["selected"] for event in dropped)]
         key = f"{direction}/{index}"
-        result["groups"][key] = {"selected": selected, "expected": sorted(group)}
+        result["groups"][key] = {"selected": selected, "expected": group}
         start = min(event["timestamp_ns"] for event in dropped)
         records = self.echo if direction == "client_to_server" else frames
+        if getattr(self.args, "matrix", False):
+            checks = {}
+            group_previous = None
+            for sequence in group:
+                event = next((event for event in dropped if sequence in event["selected"]), None)
+                if event is None:
+                    checks[str(sequence)] = {"sequence": sequence, "passed": False,
+                                             "reason": "selected datagram unavailable"}
+                    continue
+                context = {"previous": group_previous,
+                           "following_selected": (sequence + 1) % 256 in group}
+                if sequence == group[0]:
+                    audio = self.audio_samples[direction]
+                    context["previous"] = next((record for record in reversed(
+                        audio.get((sequence - 1) % 256, [])) if record["available"] and
+                        event["timestamp_ns"] - SINGLE_WINDOW_NS <= record["timestamp_ns"] <
+                        event["timestamp_ns"]), None)
+                check = self.single_verification(direction, sequence, event["timestamp_ns"],
+                                                 frames, context)
+                if sequence == group[0] and len(group) == 1:
+                    checks[str(sequence)] = check
+                    group_previous = None
+                    continue
+                if len(group) > 1:
+                    check["following_selected"] = (sequence + 1) % 256 in group
+                    check["recovery"] = {"sequence": (group[-1] + 1) % 256,
+                                         "verified": False,
+                                         "reason": "group recovery checked separately"}
+                    check["passed"] = check.get("matched") is not None and (
+                        check.get("expected_distance", math.inf) <= 0.01) and (
+                            check.get("normal_distance", 0) >= check["expected_distance"] + 0.01)
+                    if check["passed"]:
+                        check["reason"] = None
+                        predicted = check.get("expected", {}).get(check["matched"])
+                        if predicted:
+                            group_previous = {"samples": predicted}
+                checks[str(sequence)] = check
+                if not check["passed"]:
+                    result["failures"].append(f"receiver frame {direction}/{sequence} unverified: "
+                                               + str(check.get("reason")))
+            result["receiver_checks"][key] = checks[str(group[0])] if len(group) == 1 else checks
+            if len(group) == 1:
+                check = checks[str(group[0])]
+                if not check.get("recovery", {}).get("passed"):
+                    check["passed"] = False
+                    check["reason"] = check.get("recovery", {}).get("reason")
+                result["endpoint_silence"][key] = {"passed": checks[str(group[0])]["passed"],
+                                                   "heuristic": False}
+                return
+            final = group[-1]
+            final_check = checks.get(str(final), {})
+            following = (final + 1) % 256
+            audio = self.audio_samples[direction].get(following, [])
+            last_time = max(event["timestamp_ns"] for event in dropped)
+            recovery_input = next((record for record in audio if record["available"] and
+                                   last_time < record["timestamp_ns"] <=
+                                   last_time + SINGLE_WINDOW_NS), None)
+            if final_check.get("receiver_timestamp_ns") and recovery_input:
+                gain = final_check.get("gain", [1] * self.transport["channels"])
+                recovery = recovery_match(recovery_input, final_check, records, gain,
+                                          getattr(self.args, "delay_next", 0) > 0)
+                endpoint = "server" if direction == "client_to_server" else "client"
+                name = getattr(self.args, "pair_names", {}).get(endpoint, self.name)
+                recovery["expected_for_revision"] = recovery_expected(
+                    name, getattr(self.args, "pre_fade", False), final_check, recovery,
+                    getattr(self.args, "delay_next", 0) > 0)
+                if recovery["expected_for_revision"] is False:
+                    recovery["passed"] = False
+                recovery["verified"] = recovery["passed"]
+                final_check["recovery"] = recovery
+                if not recovery["passed"]:
+                    result["failures"].append(f"group recovery {direction}/{final} unverified: "
+                                               + str(recovery.get("reason")))
+            else:
+                result["failures"].append(f"group recovery {direction}/{final} unverified")
+            if not final_check.get("recovery", {}).get("passed"):
+                final_check["passed"] = False
+            result["groups"][key].update(final_missing=final, first_present=following,
+                                          recovery=final_check["recovery"])
+            result["endpoint_silence"][key] = {"passed": all(item["passed"]
+                                                              for item in checks.values()),
+                                               "receiver": "server echo before reverse loss"
+                                               if direction == "client_to_server"
+                                               else "client JACK output",
+                                               "heuristic": False}
+            return
         silence = silent_window(records, start, max(event["timestamp_ns"] for event in dropped) +
                                 RECEIVER_WINDOW_NS, min(4, len(group)))
         result["endpoint_silence"][key] = {
@@ -547,11 +667,13 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
             result["receiver_checks"][key] = check
             result["endpoint_silence"][key]["passed"] = check["passed"]
 
-    def verification(self):
+    def verification(self):  # pylint: disable=too-many-branches
         """Verify selected frames and receive-side evidence independently of forwarding."""
         result = {"missing": self.schedule.missing(), "dropped": {}, "forwarded": {},
                   "controls": {}, "groups": {}, "endpoint_silence": {}, "receiver_checks": {},
-                  "selected": {}, "failures": []}
+                  "selected": {}, "expected": {direction: sum(map(len, self.schedule.groups))
+                                                for direction in self.schedule.directions},
+                  "failures": []}
         frames = capture_frames(self.directory / "jack.log", self.transport["channels"])
         jack_log = self.directory / "jack.log"
         if jack_log.exists() and "JACK frame capture overflow" in jack_log.read_text():
@@ -585,7 +707,9 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
                for index, group in enumerate(self.schedule.groups) if len(group) >= 4
                and f"{direction}/{index}" in result["endpoint_silence"]):
             result["failures"].append("selected loss did not produce silence at the receiver")
-        if not all(item["passed"] for item in result["receiver_checks"].values()):
+        if any(not (item["passed"] if "passed" in item else
+                    all(check["passed"] for check in item.values()))
+               for item in result["receiver_checks"].values()):
             result["failures"].append("selected loss was not distinguished at the receiver")
         if len(result["endpoint_silence"]) != (len(self.schedule.directions) *
                                                len(self.schedule.groups)):

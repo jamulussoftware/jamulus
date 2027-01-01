@@ -144,15 +144,31 @@ int Connect ( jack_client_t* client, Ports& ports, const std::string& target )
 
 int main ( int argc, char** argv )
 {
-    if ( argc < 2 || argc > 3 || ( argc == 3 && std::strcmp ( argv[2], "--frames" ) != 0 ) )
+    if ( argc < 2 || argc > 5 )
     {
-        std::fprintf ( stderr, "usage: smoke_jack <Jamulus JACK client name> [--frames]\n" );
+        std::fprintf ( stderr, "usage: smoke_jack <Jamulus JACK client name> [--frames] [--name <JACK name>]\n" );
         return 1;
     }
-    Ports ports;
-    ports.capture = argc == 3;
+    Ports       ports;
+    const char* name = "packet-loss-smoke";
+    for ( int i = 2; i < argc; i++ )
+    {
+        if ( std::strcmp ( argv[i], "--frames" ) == 0 )
+        {
+            ports.capture = true;
+        }
+        else if ( std::strcmp ( argv[i], "--name" ) == 0 && i + 1 < argc )
+        {
+            name = argv[++i];
+        }
+        else
+        {
+            std::fprintf ( stderr, "unknown JACK helper option: %s\n", argv[i] );
+            return 1;
+        }
+    }
     jack_status_t  status;
-    jack_client_t* client = jack_client_open ( "packet-loss-smoke", JackNullOption, &status );
+    jack_client_t* client = jack_client_open ( name, JackNullOption, &status );
     if ( client == nullptr )
     {
         std::fprintf ( stderr, "could not open JACK client\n" );

@@ -225,6 +225,14 @@ def valid_jack(stats, samples=64):
             all(stats.get(key, 0) >= 0.08 for key in ("left_window_rms", "right_window_rms")))
 
 
+def valid_matrix_jack(stats, samples, channels):
+    """Validate only transmitted channels, including mono's left JACK port."""
+    keys = ("left", "right")[:channels]
+    return (stats.get("size") == samples and stats.get("frames", 0) >= 20 and
+            all(stats.get(key + "_peak", 0) >= 0.12 for key in keys) and
+            all(stats.get(key + "_window_rms", 0) >= 0.08 for key in keys))
+
+
 def client_ini(jitter, samples=64, channels=2):
     """Select the raw frame, channels and optional jitter without changing defaults."""
     config = CLIENT_INI
@@ -249,6 +257,8 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
         self.directory = directory
         self.args = args
         self.environment = environment
+        self.binaries = getattr(args, "binary_paths", {})
+        self.sampler = None
         self.front = None
         self.back = None
         self.client = None
@@ -273,18 +283,26 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
                                   getattr(self.args, "channels", 2)))
         jack_name = "Jamulus smoke-" + self.name
         commands = {
-            "server": [str(self.binary), "-s", "-n", "--noipv6", "--serverbindip4",
+            "server": [str(self.binaries.get("server", self.binary)), "-s", "-n", "--noipv6",
+                       "--serverbindip4",
                        "127.0.0.1", "-p", str(self.server[1])],
             "jack": self.jack_command(jack_name),
             "client": shlex.split(self.args.client_prefix) +
-                      [str(self.binary), "-n", "-j", "--clientname", "smoke-" + self.name,
+                      [str(self.binaries.get("client", self.binary)), "-n", "-j",
+                       "--clientname", "smoke-" + self.name,
                        "-i", str(ini), "-p", "0", "-c",
                        f"127.0.0.1:{self.front.getsockname()[1]}"],
         }
+        if getattr(self.args, "recording", False):
+            recording = self.directory / "recording"
+            recording.mkdir()
+            commands["server"].extend(["-R", str(recording)])
         if getattr(self.args, "server_fast", False):
             commands["server"].append("-F")
         if getattr(self.args, "server_threads", False):
             commands["server"].append("-T")
+        if getattr(self.args, "clients", 1) > 10:
+            commands["server"].extend(["-u", str(self.args.clients)])
         for name, command in commands.items():
             self.commands[name] = command
             log = self.directory / (name + ".log")
@@ -305,10 +323,14 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
         command = [str(self.directory.parent / "smoke_jack"), jack_name]
         if getattr(self.args, "jack_frames", False):
             command.append("--frames")
+        if getattr(self.args, "jack_client", None):
+            command.extend(["--name", self.args.jack_client])
         return command
 
     def receive(self, packet_log):
         """Forward all datagrams unchanged and inspect validated protocol and raw audio."""
+        if self.sampler:
+            self.sampler.sample(self.processes)
         for sock in select.select([self.front, self.back], [], [], self.receive_timeout())[0]:
             data, address = sock.recvfrom(65535)
             if sock is self.front:

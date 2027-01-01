@@ -10,8 +10,8 @@ This directory is reserved for tooling and evidence to assess worst-case timing
 for raw-audio packet-loss interpolation on `packet-loss-interpolation`. It
 contains build, smoke, loss and channel-level timing tooling plus the shared
 Step 5 probe implementation. The original Steps 1–5 were completed; their
-fade-in rework is complete. The pre-matrix tooling in Steps 5a/5b is not
-complete; the matrix runner is not implemented. The
+fade-in rework is complete. Step 5a is complete; Step 5b revision-history
+automation is not complete. The
 remaining plan has been reviewed against the fade; remaining conversion
 coverage and its acceptance implications are recorded below.
 Step 6 is broken down [below](#step-6-matrix-runner-and-evidence-format).
@@ -51,8 +51,8 @@ Earlier Step 1–5 builds, smoke, loss and timing evidence are historical only.
 Before running Step 6 or later against the current branch, complete the
 [fade-in rework checklist](#fade-in-rework-for-steps-15) for all five steps:
 fresh clean and instrumented builds, connected smoke, loss verification,
-channel timing and calibration. These are now complete; Steps 5a/5b still
-need to finish the tooling, and the original Step 6 runner-verification pin
+channel timing and calibration. These are now complete; Step 5a has finished
+the runner and Step 5b still needs to finish history automation. The original Step 6 runner-verification pin
 is separately allowed below. The current production fade is unconditional;
 there is no production build flag to select it. The older branch remains the
 control for behaviour without a fade, not a no-fade build of the current
@@ -523,7 +523,7 @@ forward historical runs as current evidence.
 
 | Step | Scope for one turn | Done when | &nbsp; |
 | --- | --- | --- | --- |
-| 5a. Finish the matrix and capture tooling | Implement the one-scenario runner, evidence format, burst receiver verification and native recorder capture described below; provide any tooling needed for later runs. | Focused tests pass; pair selection, schedules, frame/channel selectors, ordered hold, group verification, native WAV capture/alignment, resources and clean/instrumented evidence formats are implemented and verified. A short connected native-recorder self-check verifies finalised WAV and aligned recovery PCM; the required matrix-runner evidence run remains Step 6. | &nbsp; |
+| 5a. Finish the matrix and capture tooling | Implement the one-scenario runner, evidence format, burst receiver verification and native recorder capture described below; provide any tooling needed for later runs. | Focused tests pass; pair selection, schedules, frame/channel selectors, ordered hold, group verification, native WAV capture/alignment, resources and clean/instrumented evidence formats are implemented and verified. A short connected native-recorder self-check verifies finalised WAV and aligned recovery PCM; the required matrix-runner evidence run remains Step 6. | ✅ `step5a-recorder-verified-20270101`; focused suite and lint passed; details below |
 | 5b. Automate revision history | Move the original Step 11 implementation here; add automatic history updates to build/run and rebase tooling. It can follow Step 1 independently, but must be complete before Step 6. | A test verifies that a build attempt (including failure) and a successful rebase append the correct IDs without replacing older rows. The matrix then only runs and records evidence. | &nbsp; |
 
 Step 5a must also provide the tooling needed for the planned Step 9 scaling
@@ -2195,10 +2195,10 @@ and separate from the timing probe's completeness field.
 
 ### Step 6: matrix runner and evidence format
 
-Step 5a implements the tooling described below; Step 6 only runs it and
+Step 5a implemented the tooling described below; Step 6 only runs it and
 retains one verified clean scenario, not the full matrix, a timing conclusion
-or a Step 5 rerun. The suggested interface and commands are not yet
-implemented; `matrix.py` and `test_matrix.py` do not exist yet. The
+or a Step 5 rerun. The interface and commands are implemented in
+`matrix.py` and `test_matrix.py`. The
 [Steps 1–5 fade-in rework](#fade-in-rework-for-steps-15) is complete; the
 [pre-matrix tooling](#pre-matrix-tooling-steps-5a5b) is still required. The original
 `main` verification below may still use its old clean build solely to test
@@ -2422,6 +2422,74 @@ the Step 6 evidence run, with no tooling changes in that step.
    tooling: if a required capability fails, return to Step 5a. Mark Step 6 complete only
    when its single real run and evidence checks pass; then stop, without
    starting Step 7 or adding the unrelated nftables fix.
+
+#### Step 5a implementation and evidence (2027-01-01)
+
+`matrix.py` runs one pair/scenario and owns a fresh run ID. It routes the
+selected client and server binaries separately, preserves all five top-level
+files and raw logs, and records native endpoint timing separately when
+`--instrumented` is selected. Clean timing is external JACK frame starts
+only; application callback durations and whole-callback acceptance remain
+unavailable. `--summarise-existing` validates existing files without running
+the workload. The injector now verifies each target in matrix groups and
+checks recovery from the first present frame after the final target; it no
+longer relies on a group silence heuristic. Ordered holds are distinct from
+drops and log actual forwarding. The native recorder option is off by default;
+when selected it captures finalised WAVs under `logs/recording/` and aligns
+adjacent forwarded PCM without assuming file start equals a network sequence.
+The optional scaling selector supports 2, 10 and 150 clients; it passes `-u`
+when capacity exceeds 10 and exposes `-T` and `-F` separately. The mixed
+selector adds one Opus client to the raw pair and retains its transport
+observation. Focused tests cover the scaling selectors and distinct extra
+client schedules; real 10/150-client scaling and mixed raw/Opus remain Step 9/10
+evidence, not claims from this step. A separate connected two-client no-loss
+self-check passed: `step5a-scaling-2-20270101`, with raw 64/stereo negotiated
+by the extra client and exit `0` for server, base client, base JACK, extra
+client and extra JACK. The base observer forwarded 2,433 client-to-server
+and 2,435 server-to-client packets. This is a tooling check, not Step 6 or 9.
+
+The connected native self-check was run against `fade-clean-20270101`:
+main `58f5ab290dc5bc3458dff754789bf7ad810575e9`; branch
+`e23e0602a89b9a7917ce6f72cadfb37d151451dc`; merge base `58f5ab29`.
+Tooling checkout was `70582107e2d8d3a0533e55729ae195f2e78e3afa` plus these
+uncommitted Step 5a and CI-format changes. The connected run passed with
+one selected client-to-server loss (42), 22/44 forwarded controls,
+receiver `interpolation`, ordinary buffered recovery (43), and client/server/JACK
+teardown exit codes `0/0/0`. The native WAV contained 304,000 stereo frames
+at 48 kHz and was finalised; recovery sequence 43 aligned at WAV sample
+352 with two adjacent forwarded frames (`error=0.0` each), ordinary
+distance `0.0` versus faded distance `0.02988955209034588`. The initial
+mono negotiation WAV was also finalised (64 frames); it was not used as
+the stereo alignment. The clean file retained 4,681 external frames and
+4,680 intervals; duration count was zero and all duration/overrun fields
+were null. Five measured samples were retained separately for client, server,
+JACK and host. The earlier `step5a-recorder-20270101` passed but aligned
+only one frame; `step5a-recorder-final-20270101` aligned two frames and
+`step5a-recorder-verified-20270101` additionally verifies measured-window
+boundary sampling. The required
+pinned-main Step 6 evidence run was not started.
+
+```sh
+python3 test/packet-loss-timing/matrix.py --build-id fade-clean-20270101 --run-id step5a-recorder-verified-20270101 --pair branch-branch --scenario single --direction client_to_server --recording --warmup 2 --duration 4 --dummy-pipewire
+python3 test/packet-loss-timing/matrix.py --run-id step5a-recorder-verified-20270101 --summarise-existing
+python3 test/packet-loss-timing/matrix.py --build-id fade-clean-20270101 --run-id step5a-scaling-2-20270101 --pair branch-branch --scenario no-loss --direction none --clients 2 --warmup 1 --duration 2 --dummy-pipewire
+python3 test/packet-loss-timing/matrix.py --run-id step5a-scaling-2-20270101 --summarise-existing
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/smoke.py test/packet-loss-timing/loss.py test/packet-loss-timing/calibration.py test/packet-loss-timing/matrix.py test/packet-loss-timing/test_matrix.py
+/tmp/jamulus-matrix-format/bin/clang-format --dry-run --Werror test/rawaudio_receive.h test/packet-loss-timing/smoke_jack.cpp
+git diff --check
+```
+
+The Python suite passed 54 tests. The initial focused suite had two failures
+in group result traversal and recorder command assertions; those were fixed
+and rerun. The initial lint run identified line widths and complexity
+warnings; the final invocation passed. The upstream CI job at
+`jamulussoftware/jamulus` run `53153760450`, job `164598637973`, failed
+because `test/rawaudio_receive.h` had eight rather than nine spaces on
+`FadeInRawAudio` inside `#else`. The change originated in `c12295ca`.
+The exact CI formatter (clang-format 14.0.6) and `git diff --check` passed
+after correcting it; the installed default formatter was 21 and did not
+report that specific violation.
 
 ### Later-step fade-in updates (Steps 7–11)
 

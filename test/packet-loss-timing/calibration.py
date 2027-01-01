@@ -70,7 +70,7 @@ def standalone(directory, iterations):
     return result
 
 
-def external(directory):
+def external(directory, deadline=1333333):
     """Summarise external JACK helper frame intervals, not Jamulus callback duration."""
     log = directory / "jack.log"
     frames = []
@@ -83,7 +83,7 @@ def external(directory):
                  if second[0] == first[0] + 1]
     return {"count": len(frames), "timestamps": [frame[1] for frame in frames],
             "intervals": summary(intervals),
-            "interval_overruns": sum(i > 1333333 for i in intervals),
+            "interval_overruns": sum(i > deadline for i in intervals),
             "source": "external JACK helper starts; not Jamulus callback durations"}
 
 
@@ -102,7 +102,7 @@ def probe_summary(rows):
             "threads": sorted({row["thread"] for row in rows})}
 
 
-def timing(directory, endpoint, observer):
+def timing(directory, endpoint, observer):  # pylint: disable=too-many-locals
     """Validate and summarise separate application probe output."""
     path = directory / (endpoint + "-timing.jsonl")
     if not path.exists() or not Path(str(path) + ".status.json").exists():
@@ -121,6 +121,7 @@ def timing(directory, endpoint, observer):
                                           for name, samples in probes.items() if samples},
               "expected": {}, "observed": {}, "external_expected": {},
               "external_alignment_difference": {}}
+    cadence_errors = []
     for name in ("callback", "jack-callback") if endpoint == "client" else ("callback",):
         samples = probes[name]
         if not samples:
@@ -137,17 +138,98 @@ def timing(directory, endpoint, observer):
             if abs(external - len(samples)) > 1:
                 message = ("external JACK and application callback counts disagree: " +
                            str(path) + " " + name)
-                result["cadence_error"] = message
-                raise CadenceMismatch(message, result)
+                cadence_errors.append(message)
         result["expected"][name] = expected
         result["observed"][name] = len(samples)
         if expected != len(samples):
             message = (f"incomplete {endpoint} {name}: expected {expected}, "
                        f"observed {len(samples)}: {path}")
-            result["cadence_error"] = message
-            raise CadenceMismatch(message, result)
+            cadence_errors.append(message)
+    if cadence_errors:
+        result["cadence_error"] = "; ".join(cadence_errors)
+        raise CadenceMismatch(result["cadence_error"], result)
     if not probes["get-data"] or not probes["receive-raw"]:
         raise ValueError("missing " + endpoint + " receive/raw spans: " + str(path))
+    return result
+
+
+def endpoint_cadence(directory, frame_samples, server_samples):  # pylint: disable=too-many-locals
+    """Verify raw receive and server callback cadence separately on mismatched timers."""
+    path = directory / "server-timing.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    callbacks = [row for row in rows if row["probe"] == "callback" and row["clients"] > 0]
+    raw = [row for row in rows if row["probe"] == "get-data" and row["codec"] == "raw"]
+    if not callbacks or len(raw) < 20:
+        raise ValueError("missing connected callback/raw cadence: " + str(path))
+    callback_deadline = server_samples * 1_000_000_000 // 48000
+    raw_deadline = frame_samples * 1_000_000_000 // 48000
+    if {row["deadline_ns"] for row in callbacks} != {callback_deadline} or \
+            {row["deadline_ns"] for row in raw} != {raw_deadline}:
+        raise ValueError("wrong server/raw deadline: " + str(path))
+    intervals = [second["timestamp_ns"] - first["timestamp_ns"]
+                 for first, second in zip(raw, raw[1:])]
+    ratio = frame_samples / server_samples
+    expected = len(callbacks) / ratio
+    result = {"server_callbacks": len(callbacks), "raw_receives": len(raw),
+              "expected_raw_receives": expected, "callback_deadline": callback_deadline,
+              "raw_deadline": raw_deadline, "raw_intervals": summary(intervals)}
+    if abs(len(raw) - expected) > 2:
+        raise ValueError("raw/server callback cadence mismatch: " + str(path) + " " + str(result))
+    if frame_samples == 64 and server_samples == 128:
+        short = sum(value < 1_000_000 for value in intervals)
+        long = sum(value >= 1_000_000 for value in intervals)
+        result.update(short_intervals=short, long_intervals=long)
+        if abs(short - long) > max(2, len(intervals) * .01) or min(short, long) < 10:
+            raise ValueError("missing paired 64-sample raw receives: " + str(path))
+    elif frame_samples == 128 and server_samples == 64:
+        regular = sum(2_000_000 <= value <= 3_400_000 for value in intervals)
+        result["regular_intervals"] = regular
+        if regular < len(intervals) * .8:
+            raise ValueError("missing 128-sample raw receive cadence: " + str(path))
+    return result
+
+
+def second_block(directory):  # pylint: disable=too-many-locals
+    """Identify recovery in the second 64-sample raw receive of a 128-sample server callback."""
+    events = [json.loads(line) for line in (directory / "loss.jsonl").read_text().splitlines()]
+    rows = [json.loads(line) for line in
+            (directory / "server-timing.jsonl").read_text().splitlines()]
+    callbacks = [row for row in rows if row["probe"] == "callback"]
+    raw = [row for row in rows if row["probe"] == "get-data" and row["codec"] == "raw"]
+    checks = json.loads((directory / "status.json").read_text())["verification"]["receiver_checks"]
+    result = {}
+    for key, check in checks.items():
+        if not key.startswith("client_to_server/"):
+            continue
+        sequence = (check["sequence"] + 1) % 256
+        forwarded = [event for event in events if event.get("direction") == "client_to_server"
+                     and event.get("sequence") == sequence and
+                     event.get("action") in ("forward", "forwarded-delayed")]
+        if not forwarded:
+            continue
+        event = next((event for event in forwarded if event["action"] == "forwarded-delayed"),
+                     forwarded[0])
+        candidates = [row for row in raw if row["status"] == 0 and
+                      0 <= row["timestamp_ns"] - event["timestamp_ns"] <= 25_000_000]
+        if not candidates:
+            continue
+        recovery = min(candidates, key=lambda row: row["timestamp_ns"])
+        callback = next((row for row in reversed(callbacks) if
+                         row["timestamp_ns"] <= recovery["timestamp_ns"] <=
+                         row["timestamp_ns"] + row["duration_ns"]), None)
+        if callback is None:
+            continue
+        receives = sorted((row for row in raw if callback["timestamp_ns"] <= row["timestamp_ns"] <=
+                           callback["timestamp_ns"] + callback["duration_ns"]),
+                          key=lambda row: row["timestamp_ns"])
+        result[str(check["sequence"])] = {
+            "recovery_sequence": sequence, "block": next(
+                (index + 1 for index, row in enumerate(receives) if row is recovery), None),
+            "receives": len(receives), "callback_deadline": callback["deadline_ns"],
+            "raw_deadline": recovery["deadline_ns"], "forwarded_ns": event["timestamp_ns"],
+            "receive_ns": recovery["timestamp_ns"], "receiver_match": check["recovery"]["matched"],
+            "missing_match": check["matched"],
+            "expected_for_revision": check["recovery"]["expected_for_revision"]}
     return result
 
 
@@ -188,7 +270,7 @@ class ContentionSession(smoke.SmokeSession):
         return {name: direction.summary() for name, direction in self.directions.items()}
 
 
-def connected(args, directory, label, build_id, instrumented, mode, environment,  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches
+def connected(args, directory, label, build_id, instrumented, mode, environment,  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches,too-many-statements
               runner=smoke.run_pair, contention=False):
     """Run one matched connected mode sequentially for both pinned revisions."""
     options = argparse.Namespace(**vars(args))
@@ -197,8 +279,10 @@ def connected(args, directory, label, build_id, instrumented, mode, environment,
     options.instrumented = instrumented
     options.probe_mode = mode
     options.jack_frames = True
-    options.server_fast = True
+    options.server_fast = args.server_frame_samples == 64
     options.server_threads = contention
+    options.pre_fade = args.pre_fade
+    options.delay_next = args.delay_next
     (directory / label).mkdir()
     manifest = build.read_json(build.run_path(build_id) / "manifest.json")
     if manifest["status"] != "passed":
@@ -207,16 +291,19 @@ def connected(args, directory, label, build_id, instrumented, mode, environment,
               "started": build.utc_now(), "revisions": manifest["revisions"],
               "merge_base": manifest["merge_base"], "platform": platform.platform(),
               "mode": mode, "instrumented": instrumented, "contention": contention,
+              "frame_samples": args.frame_samples,
+              "server_frame_samples": args.server_frame_samples,
+              "channels": args.channels,
               "sessions": {}}
     if runner is loss.run_pair:
         status.update(warmup=args.warmup, direction=args.direction, schedule=args.schedule,
-                      schedule_id="step5-single", groups=args.schedule)
+                      schedule_id="step5-single", groups=args.schedule, delay_next=args.delay_next)
         options.schedule_id = "step5-single"
     smoke.run_pairs(options, environment, status, runner)
     errors = []
-    for name in ("main", "branch"):
+    for name in args.revisions:
         path = directory / label / name
-        observer = external(path)
+        observer = external(path, args.frame_samples * 1_000_000_000 // 48000)
         result = {"external": observer, "timing": {}}
         if observer["count"] < 20:
             raise ValueError("insufficient external JACK evidence: " + str(path))
@@ -229,6 +316,16 @@ def connected(args, directory, label, build_id, instrumented, mode, environment,
                         raise
                     errors.append(str(error))
                     result["timing"][endpoint] = error.evidence
+            if args.frame_samples != args.server_frame_samples:
+                result["endpoint_cadence"] = endpoint_cadence(path, args.frame_samples,
+                                                               args.server_frame_samples)
+            if (args.second_block and runner is loss.run_pair and
+                    args.direction == "client_to_server"):
+                result["second_block"] = second_block(path)
+                if not any(item["block"] == 2 and item["receives"] == 2
+                           for item in result["second_block"].values()):
+                    errors.append("no verified recovery in the second 64-sample raw block: " +
+                                  str(path) + " " + str(result["second_block"]))
         if contention and mode == "record":
             for index in range(2, args.contention_clients + 1):
                 endpoint = "extra-" + str(index)
@@ -262,9 +359,11 @@ def compare(directory):
 
 def summarise(directory):
     """Refresh summaries from retained raw files without rerunning the workload."""
+    outer = json.loads((directory / "status.json").read_text())
     for path in sorted(directory.glob("*/*/calibration.json")):
         data = json.loads(path.read_text())
-        observer = external(path.parent)
+        observer = external(path.parent, outer.get("frame_samples", 64) *
+                            1_000_000_000 // 48000)
         data["external"] = observer
         mode = json.loads((path.parent.parent / "status.json").read_text())["mode"]
         if mode == "record":
@@ -273,7 +372,8 @@ def summarise(directory):
         build.write_json(path, data)
     status_path = directory / "status.json"
     status = json.loads(status_path.read_text())
-    status["comparison"] = compare(directory)
+    if not outer.get("loss_only"):
+        status["comparison"] = compare(directory)
     build.write_json(status_path, status)
 
 
@@ -283,16 +383,21 @@ def calibration(args, environment):  # pylint: disable=too-many-branches
     result = {"run_id": args.run_id, "started": build.utc_now(), "step": 5,
               "platform": platform.platform(), "iterations": args.iterations,
               "duration": args.duration, "contention_clients": args.contention_clients,
+              "frame_samples": args.frame_samples,
+              "server_frame_samples": args.server_frame_samples,
+              "channels": args.channels, "loss_only": args.loss_only, "pre_fade": args.pre_fade,
+              "delay_next": args.delay_next, "second_block": args.second_block,
               "standalone": {}, "connected": {}}
     build.write_json(directory / "status.json", result)
     cadence_errors = []
     try:
-        result["standalone"] = standalone(directory / "standalone", args.iterations)
+        if not args.loss_only:
+            result["standalone"] = standalone(directory / "standalone", args.iterations)
         modes = (("clean", args.clean_build_id, False, None),
                  ("disabled", args.instrumented_build_id, True, "disabled"),
                  ("probe-only", args.instrumented_build_id, True, "probe-only"),
                  ("record", args.instrumented_build_id, True, "record"))
-        for label, build_id, instrumented, mode in modes:
+        for label, build_id, instrumented, mode in (() if args.loss_only else modes):
             try:
                 result["connected"][label] = connected(args, directory, label, build_id,
                                                        instrumented, mode, environment)
@@ -301,10 +406,11 @@ def calibration(args, environment):  # pylint: disable=too-many-branches
                     raise
                 cadence_errors.append(str(error))
                 result["connected"][label] = error.evidence
-        result["comparison"] = compare(directory)
-        for label, build_id, instrumented, mode in (
+        if not args.loss_only:
+            result["comparison"] = compare(directory)
+        for label, build_id, instrumented, mode in (() if args.loss_only else (
                 ("contention-clean", args.clean_build_id, False, None),
-                ("contention-record", args.instrumented_build_id, True, "record")):
+                ("contention-record", args.instrumented_build_id, True, "record"))):
             runner = partial(smoke.run_pair, session_type=ContentionSession)
             try:
                 result["connected"][label] = connected(args, directory, label, build_id,
@@ -316,19 +422,20 @@ def calibration(args, environment):  # pylint: disable=too-many-branches
                 cadence_errors.append(str(error))
                 result["connected"][label] = error.evidence
         if args.loss:
-            for direction in loss.DIRECTIONS:
+            for direction in (loss.DIRECTIONS if args.direction == "both" else (args.direction,)):
                 args.direction = direction
-                args.schedule = ((42,),)
-                label = "loss-" + direction
-                try:
-                    result["connected"][label] = connected(args, directory, label,
-                                                           args.instrumented_build_id, True,
-                                                           "record", environment, loss.run_pair)
-                except CadenceMismatch as error:
-                    if not args.continue_on_cadence_mismatch:
-                        raise
-                    cadence_errors.append(str(error))
-                    result["connected"][label] = error.evidence
+                for label, build_id, instrumented, mode in (
+                        ("loss-clean-" + direction, args.clean_build_id, False, None),
+                        ("loss-" + direction, args.instrumented_build_id, True, "record")):
+                    try:
+                        result["connected"][label] = connected(args, directory, label, build_id,
+                                                               instrumented, mode, environment,
+                                                               loss.run_pair)
+                    except CadenceMismatch as error:
+                        if not args.continue_on_cadence_mismatch:
+                            raise
+                        cadence_errors.append(str(error))
+                        result["connected"][label] = error.evidence
         if cadence_errors:
             result.update(status="failed", cadence_errors=cadence_errors)
             raise CadenceMismatch("; ".join(cadence_errors))
@@ -353,6 +460,16 @@ def main():
     parser.add_argument("--warmup", type=float, default=2)
     parser.add_argument("--contention-clients", type=int, default=4)
     parser.add_argument("--loss", action="store_true")
+    parser.add_argument("--loss-only", action="store_true")
+    parser.add_argument("--direction", choices=(*loss.DIRECTIONS, "both"), default="both")
+    parser.add_argument("--schedule", type=loss.parse_schedule, default="42")
+    parser.add_argument("--delay-next", type=int, default=0)
+    parser.add_argument("--pre-fade", action="store_true")
+    parser.add_argument("--frame-samples", type=int, choices=(64, 128), default=64)
+    parser.add_argument("--server-frame-samples", type=int, choices=(64, 128), default=64)
+    parser.add_argument("--channels", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--second-block", action="store_true")
+    parser.add_argument("--revision", choices=("main", "branch", "both"), default="both")
     parser.add_argument("--continue-on-cadence-mismatch", action="store_true",
                         help="retain cadence failures but continue later scenarios")
     parser.add_argument("--summarise-existing", action="store_true")
@@ -361,10 +478,18 @@ def main():
     parser.add_argument("--pipewire-config", default="/usr/share/pipewire/pipewire.conf")
     args = parser.parse_args()
     args.mode = "sequence"
+    args.revisions = ("main", "branch") if args.revision == "both" else (args.revision,)
     if args.iterations < 256 or args.iterations % 256 or args.duration <= 0 or args.timeout <= 0:
         parser.error("iterations must be a positive multiple of 256; durations must be positive")
     if args.contention_clients < 2 or args.contention_clients > 10:
         parser.error("contention clients must be between 2 and 10")
+    if args.delay_next < 0 or (args.loss_only and not args.loss):
+        parser.error("delay must not be negative; loss-only requires --loss")
+    if args.second_block and (args.frame_samples != 64 or args.server_frame_samples != 128 or
+                              args.direction != "client_to_server" or not args.loss):
+        parser.error("second-block requires 64 raw, 128 server and client_to_server loss")
+    if args.revision != "both" and not args.loss_only:
+        parser.error("revision selection is available for loss-only diagnostic reruns")
     try:
         if args.summarise_existing:
             summarise(build.run_path(args.run_id))

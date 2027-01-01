@@ -409,7 +409,7 @@ def start_dummy_pipewire(args, action=check_startups, log=None):
         log = run_path(args.build_id) / "pipewire-dbus.log"
     command = [executable("pipewire"), "-c", args.pipewire_config]
     if not args.client_prefix:
-        args.client_prefix = "pw-jack -p 64"
+        args.client_prefix = "pw-jack -p " + str(getattr(args, "frame_samples", 64))
     with tempfile.TemporaryDirectory(prefix="jamulus-pw-") as runtime, log.open("a") as output:
         environment = dict(os.environ, XDG_RUNTIME_DIR=runtime, PIPEWIRE_REMOTE="pipewire-0")
         output.write("\n+ " + shlex.join(command) + "\nD-Bus: " +

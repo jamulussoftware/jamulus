@@ -115,10 +115,10 @@ class Direction:  # pylint: disable=too-many-instance-attributes
     def __init__(self):
         self.count = 0
         self.signal_packets = 0
-        self.peak = [0, 0]
-        self.squares = [0, 0]
-        self.tone = [0, 0]
-        self.window = [[], []]
+        self.peak = []
+        self.squares = []
+        self.tone = []
+        self.window = []
         self.previous = None
         self.gaps = 0
         self.other_sizes = {}
@@ -131,8 +131,13 @@ class Direction:  # pylint: disable=too-many-instance-attributes
             self.other_sizes[len(data)] = self.other_sizes.get(len(data), 0) + 1
             return None
         pcm_size = transport["samples"] * transport["channels"] * 2
-        if transport["channels"] != 2 or transport["base_size"] != pcm_size + transport["flags"]:
+        if transport["base_size"] != pcm_size + transport["flags"]:
             return None
+        if not self.peak:
+            self.peak = [0] * transport["channels"]
+            self.squares = [0] * transport["channels"]
+            self.tone = [0] * transport["channels"]
+            self.window = [[] for _ in range(transport["channels"])]
         block = data[-transport["base_size"]:]
         counter = block[-1] if transport["flags"] else None
         pcm = block[:-1] if transport["flags"] else block
@@ -142,9 +147,9 @@ class Direction:  # pylint: disable=too-many-instance-attributes
             self.counter_packets += 1
             if self.previous is not None and counter != (self.previous + 1) % 256:
                 self.gaps += 1
-                self.window = [[], []]
+                self.window = [[] for _ in range(transport["channels"])]
             self.previous = counter
-        for channel in range(2):
+        for channel in range(transport["channels"]):
             self.peak[channel] = max(self.peak[channel], values["peak"][channel])
             self.squares[channel] += values["rms"][channel] ** 2
             self.window[channel].extend(values["samples"][channel])
@@ -161,7 +166,7 @@ class Direction:  # pylint: disable=too-many-instance-attributes
         """Return measured evidence for the direction."""
         return {"packets": self.count, "signal_packets": self.signal_packets, "peak": self.peak,
                 "rms": ([math.sqrt(square / self.count) for square in self.squares]
-                        if self.count else [0, 0]),
+                        if self.count else [0] * (len(self.squares) or 2)),
                 "tone_amplitude": self.tone, "sequence_gaps": self.gaps,
                 "counter_packets": self.counter_packets, "other_sizes": self.other_sizes}
 
@@ -205,7 +210,7 @@ def jack_stats(log):
 
 
 def valid_direction(data):
-    """Require raw packets and a known, non-silent stereo signal."""
+    """Require raw packets and a known, non-silent transmitted signal."""
     return (data["packets"] >= 20 and data["signal_packets"] >= 20 and
             all(value >= 0.12 for value in data["peak"]) and
             all(value >= 0.08 for value in data["rms"]) and
@@ -213,16 +218,22 @@ def valid_direction(data):
             data["sequence_gaps"] == 0 and data.get("counter_packets", 0) >= 20)
 
 
-def valid_jack(stats):
-    """Require measured JACK buffer size and non-silent stereo output."""
-    return (stats.get("size") == 64 and stats.get("frames", 0) >= 20 and
+def valid_jack(stats, samples=64):
+    """Require measured JACK buffer size and non-silent output."""
+    return (stats.get("size") == samples and stats.get("frames", 0) >= 20 and
             all(stats.get(key, 0) >= 0.12 for key in ("left_peak", "right_peak")) and
             all(stats.get(key, 0) >= 0.08 for key in ("left_window_rms", "right_window_rms")))
 
 
-def client_ini(jitter):
-    """Override both endpoint jitter settings only when explicitly requested."""
+def client_ini(jitter, samples=64, channels=2):
+    """Select the raw frame, channels and optional jitter without changing defaults."""
     config = CLIENT_INI
+    if samples != 64:
+        config = config.replace("<prefsndcrdbufidx>1</prefsndcrdbufidx>",
+                                "<prefsndcrdbufidx>2</prefsndcrdbufidx>")
+    if channels != 2:
+        config = config.replace("<audiochannels>2</audiochannels>",
+                                "<audiochannels>0</audiochannels>")
     if jitter is not None:
         for name in ("jitbuf", "jitbufserver"):
             config = config.replace(f"<{name}>10</{name}>", f"<{name}>{jitter}</{name}>")
@@ -257,7 +268,9 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
         self.front.setblocking(False)
         self.back.setblocking(False)
         ini = self.directory / "client.ini"
-        ini.write_text(client_ini(getattr(self.args, "jitter", None)))
+        ini.write_text(client_ini(getattr(self.args, "jitter", None),
+                                  getattr(self.args, "frame_samples", 64),
+                                  getattr(self.args, "channels", 2)))
         jack_name = "Jamulus smoke-" + self.name
         commands = {
             "server": [str(self.binary), "-s", "-n", "--noipv6", "--serverbindip4",
@@ -347,12 +360,15 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
                 packet_log.write(json.dumps({"direction": direction, "audio": observed}) + "\n")
 
     def raw(self):
-        """Return whether the final transport advertises raw stereo 64 with a counter."""
+        """Return whether final transport advertises the selected raw frame and a counter."""
         if self.transport is None:
             return False
-        return (self.transport["samples"] == 64 and self.transport["channels"] == 2 and
+        samples = getattr(self.args, "frame_samples", 64)
+        channels = getattr(self.args, "channels", 2)
+        return (self.transport["samples"] == samples and self.transport["channels"] == channels and
                 self.transport["sample_rate"] == SAMPLE_RATE and self.transport["factor"] == 1 and
-                self.transport["flags"] == 1 and self.transport["base_size"] == 257)
+                self.transport["flags"] == 1 and
+                self.transport["base_size"] == samples * channels * 2 + 1)
 
     def wait_connected(self, packet_log):
         """Wait for raw negotiation and JACK, checking process health."""
@@ -402,7 +418,7 @@ def run_pair(name, binary, directory, args, environment, session_type=SmokeSessi
             result["client_id"] = session.client_id
             if not all(valid_direction(data) for data in result["directions"].values()):
                 raise ValueError("raw audio or known stereo signal missing in a direction")
-            if not valid_jack(result["jack"]):
+            if not valid_jack(result["jack"], getattr(args, "frame_samples", 64)):
                 raise ValueError("JACK buffer or captured stereo signal did not match")
             result["status"] = "passed"
         except (OSError, ValueError) as error:
@@ -439,7 +455,8 @@ def smoke(args, environment):
               "started": build.utc_now(), "revisions": manifest["revisions"],
               "merge_base": manifest["merge_base"], "platform": platform.platform(),
               "timeout": args.timeout, "duration": args.duration,
-              "audio": {"rate": SAMPLE_RATE, "buffer": 64, "channels": 2,
+              "audio": {"rate": SAMPLE_RATE, "buffer": getattr(args, "frame_samples", 64),
+                        "channels": getattr(args, "channels", 2),
                         "frequencies": FREQUENCIES, "amplitudes": AMPLITUDES,
                         "client_prefix": shlex.split(args.client_prefix)},
               "observer": "forward-only UDP loopback observer; no packet loss injection",
@@ -457,7 +474,7 @@ def run_pairs(args, environment, status, pair_runner):
                     str(run / "smoke_jack"), "-ljack"]
         status["compiler"] = compiler
         build.run_logged(compiler, build.REPO, run / "jack-build.log")
-        for name in ("main", "branch"):
+        for name in getattr(args, "revisions", ("main", "branch")):
             instrumented = getattr(args, "instrumented", False)
             binary = build.binary_path(args.build_id, name, instrumented)
             if not binary.is_file():

@@ -27,6 +27,52 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(calibration.summary([]),
                          {"count": 0, "p99": None, "p999": None, "max": None})
 
+    def test_mismatched_raw_and_server_cadence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            rows = []
+            for index in range(40):
+                rows.append({"probe": "callback", "clients": 1, "timestamp_ns": index * 2666666,
+                             "deadline_ns": 2666666})
+                for offset in (0, 500):
+                    rows.append({"probe": "get-data", "codec": "raw",
+                                 "timestamp_ns": index * 2666666 + offset,
+                                 "deadline_ns": 1333333})
+            (path / "server-timing.jsonl").write_text("".join(json.dumps(row) + "\n"
+                                                              for row in rows))
+            result = calibration.endpoint_cadence(path, 64, 128)
+            self.assertEqual((result["raw_receives"], result["short_intervals"],
+                              result["long_intervals"]), (80, 40, 39))
+            rows = [row for row in rows if row["probe"] == "callback" or
+                    row["timestamp_ns"] % 2666666 == 0]
+            (path / "server-timing.jsonl").write_text("".join(json.dumps(row) + "\n"
+                                                              for row in rows))
+            with self.assertRaisesRegex(ValueError, "cadence mismatch"):
+                calibration.endpoint_cadence(path, 64, 128)
+
+    def test_second_block_recovery_is_selected_by_receive_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            events = [{"direction": "client_to_server", "sequence": 43,
+                       "action": "forwarded-delayed", "timestamp_ns": 100}]
+            rows = [{"probe": "callback", "timestamp_ns": 90, "duration_ns": 900,
+                     "deadline_ns": 2666666},
+                    {"probe": "get-data", "codec": "raw", "timestamp_ns": 110,
+                     "status": 1, "deadline_ns": 1333333},
+                    {"probe": "get-data", "codec": "raw", "timestamp_ns": 120,
+                     "status": 0, "deadline_ns": 1333333}]
+            checks = {"client_to_server/0": {"sequence": 42, "matched": "interpolation_zero",
+                                             "recovery": {"matched": "fade",
+                                                          "expected_for_revision": True}}}
+            (path / "loss.jsonl").write_text("".join(json.dumps(row) + "\n" for row in events))
+            (path / "server-timing.jsonl").write_text("".join(json.dumps(row) + "\n"
+                                                              for row in rows))
+            (path / "status.json").write_text(json.dumps({"verification":
+                                                           {"receiver_checks": checks}}))
+            result = calibration.second_block(path)["42"]
+            self.assertEqual((result["block"], result["receives"], result["receiver_match"]),
+                             (2, 2, "fade"))
+
     def test_whole_callback_counts_and_endpoint_separation(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "client-timing.jsonl"

@@ -90,6 +90,21 @@ class SmokeTests(unittest.TestCase):
         self.assertIn("<jitbufserver>1</jitbufserver>", config)
         self.assertIn("<autojitbuf>0</autojitbuf>", config)
 
+    def test_raw_frame_and_mono_selectors_preserve_defaults(self):
+        self.assertIn("<prefsndcrdbufidx>2</prefsndcrdbufidx>", smoke.client_ini(None, 128, 1))
+        self.assertIn("<audiochannels>0</audiochannels>", smoke.client_ini(None, 128, 1))
+        self.assertIn("<audiochannels>2</audiochannels>", smoke.client_ini(None, 128, 2))
+        self.assertIn("<prefsndcrdbufidx>1</prefsndcrdbufidx>", smoke.client_ini(None, 64, 2))
+        direction = smoke.Direction()
+        transport = {"base_size": 257, "factor": 1, "channels": 1, "flags": 1, "samples": 128}
+        data = b"".join(struct.pack("=h", round(32768 * 0.25 *
+                                               math.sin(2 * math.pi * 440 * index / 48000)))
+                        for index in range(128))
+        for sequence in range(4):
+            self.assertEqual(direction.observe(data + bytes([sequence]), transport)["sequence"],
+                             sequence)
+        self.assertEqual(len(direction.summary()["peak"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

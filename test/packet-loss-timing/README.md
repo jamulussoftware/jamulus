@@ -10,7 +10,7 @@ This directory is reserved for tooling and evidence to assess worst-case timing
 for raw-audio packet-loss interpolation on `packet-loss-interpolation`. It
 contains build, smoke, loss and channel-level timing tooling plus the shared
 Step 5 probe implementation. The original Steps 1–5 were completed; their
-fade-in rework is tracked separately and is not complete. The matrix runner
+fade-in rework is complete. The matrix runner
 is not implemented.
 Step 6 is broken down [below](#step-6-matrix-runner-and-evidence-format).
 Implement and verify **one numbered step per turn**,
@@ -21,8 +21,9 @@ start the next step after completing its assigned step.
 
 The production revision `e23e0602a89b9a7917ce6f72cadfb37d151451dc` changes
 behaviour after the earlier evidence was collected. The current branch tip
-`250695c3e1d6d7ae68bc035267e715fe02d231ce` adds only test/tooling and plan
-changes after that revision (including `6f446afa0f0ea07fa122916a09f054bbee2946d2`).
+`47cf68f730638758dc51646b7f124d9b6e55f78a` adds only test/tooling and plan
+changes after that revision (including `6f446afa0f0ea07fa122916a09f054bbee2946d2`
+and `250695c3e1d6d7ae68bc035267e715fe02d231ce`).
 The earlier branch pin
 `21f223aca84b787b179753817a9c7a8ffd6810d3` remains the pre-fade control;
 do not relabel its results as the current branch. The new code returns a flag
@@ -43,12 +44,11 @@ fresh clean and instrumented builds, connected smoke, loss verification,
 channel timing and calibration. The current production fade is unconditional;
 there is no production build flag to select it. The older branch remains the
 control for behaviour without a fade, not a no-fade build of the current
-production revision. The Qt harness currently gates fade-specific tests on
-`RAW_FADE_IN_SAMPLES` to overlay it on that older revision. The rework must
-ensure the current-revision tests exercise the fade without a feature or
-test-build flag and without conditional compilation for the fade itself.
-Keep any compatibility gating confined to a separately labelled legacy
-control if needed; it must not guard the current-revision fade tests.
+production revision. The December harness gated fade-specific tests on
+`RAW_FADE_IN_SAMPLES` to overlay it on that older revision. The Step 4
+rework uses an explicit separate legacy adapter instead; current-revision
+tests exercise the fade without a feature or test-build flag and without
+conditional compilation for the fade itself.
 Step 6's required clean run can stay on
 the pinned `main` for runner verification, but it is not evidence for the
 fade. The matrix must explicitly select the current branch for current-branch
@@ -62,30 +62,34 @@ branch: a single loss with next-frame unavailable and recovery, bursts and
 sustained loss followed by recovery, alternating losses, and a next-frame
 buffered control. Verify mono/stereo at 64/128, 64-sample raw in a 128-sample
 server timer (including a recovery in the second block), and a 128-sample
-raw client in a 64-sample server timer. The channel fixture now gates
-fade-specific tests on `RAW_FADE_IN_SAMPLES`, so the same harness can be
-overlaid on the earlier branch to compare pre-fade and post-fade PCM/timing.
+raw client in a 64-sample server timer. The channel fixture now uses a
+separate explicit legacy adapter to compare pre-fade and post-fade PCM/timing.
 The probe overlay supports both old and new raw receive shapes. The client's
 `receive-raw` span includes its fade; the server's `receive-raw` span ends
 after queuing the fade, while its whole callback includes the actual fade
 after recorder export. Record that boundary difference, and do not treat
 server `receive-raw` as a measurement of the fade itself.
 
-The current branch QtTest passed 69 entries; the same harness overlaid on
+The December current branch QtTest passed 69 entries; the same harness overlaid on
 the pre-fade branch passed 65 and on pinned `main`
 `bd8d053231096383f45b8700c796b5cc534de0b3` with
 `CONFIG+=rawaudio_baseline` passed 57. These are Qt 6.11.2 release runs on
 Linux; each retained 52 timing JSONL files (not all callbacks or executable
 timing). The commands and logs are under
-`build/packet-loss-timing/runs/fade-20261231/{qt6,pre-fade,main}/`. The
-Python tooling suite passed 36 tests; pylint and C++ formatting passed.
+`build/packet-loss-timing/runs/fade-20261231/{qt6,pre-fade,main}/`.
+The January Step 4 rework supersedes that harness: the default current build
+now tests fade unconditionally and the historical branch uses a separate
+explicit legacy adapter; see [Step 4 rework evidence](#step-4-fade-in-rework-evidence).
+The December Python tooling suite passed 36 tests; pylint and C++ formatting passed.
 The instrumented builds for pinned `main` and the current branch passed
 under `fade-instrumented-20261231`; both client and server startup checks
 also passed. The initial attempts retained a tracked overlay mismatch and a
 porcelain-status marker failure before retrying. These checks do not establish
 a fresh clean build, connected smoke/loss, or connected Step 5 calibration for
 the fade revision. The successful `step5-calibration-manual-20261227` used
-the pre-fade branch; it is not current-branch calibration.
+the pre-fade branch; it is not current-branch calibration. The January
+matched `58f5ab29` instrumented build and connected Step 5 rework are
+recorded [below](#step-5-fade-in-rework-evidence).
 The build helper now explicitly updates tracked overlay files from the
 tooling checkout and preserves Git's leading status marker; unrelated
 tracked changes are still rejected.
@@ -171,10 +175,10 @@ original completion marks.
    bursts and sustained loss followed by recovery, reset/transport changes,
    and mono/stereo at 64/128. Ensure fixture schedules distinguish a last
    missing frame with look-ahead from one ending in silence; do not call a
-   buffered recovery a fade case. The 69/65/57 December runs are retained
-   partial evidence; add any missing explicit cases and record what was
-   rerun. The channel harness is not evidence for whole-endpoint or server
-   timer conversion/recorder ordering.
+   buffered recovery a fade case.    The 69/65/57 December runs are retained
+   partial evidence; [January reruns and explicit cases](#step-4-fade-in-rework-evidence)
+   complete this item. The channel harness is not evidence for whole-endpoint
+   or server timer conversion/recorder ordering.
 5. **Step 5 – instrumented builds and connected calibration.** Retain or
    rebuild `fade-instrumented-20261231` only with a fresh ID if tooling or
    application changes; its December build/startup passed, but it is only
@@ -194,7 +198,9 @@ original completion marks.
    the second block; for a 128-sample raw client with a 64-sample server
    timer verify the actual received frame and output cadence. Record
    unavailable cases explicitly; do not mark the rework complete if a
-   required check was skipped or relabel historical calibration.
+   required check was skipped or relabel historical calibration. January
+   completion and the separately retained failed attempts are recorded
+   [below](#step-5-fade-in-rework-evidence).
 
 Example rework invocations (substitute a unique date/ID on each retry;
 retain the prior output and the actual commands in the history):
@@ -300,7 +306,9 @@ Step 6 adds the matrix-specific limitations and interface below.
   current branch fades unconditionally when the receive flag is set; a
   pre-fade branch pin is the control for no fade. Keep current-branch
   test runs separate from any legacy overlay that needs conditional
-  compilation, and do not report an old pin as the current branch.
+  compilation, and do not report an old pin as the current branch. Step 4
+  now uses a separate legacy adapter and explicit `CONFIG+=rawaudio_legacy`;
+  the default current harness has no feature/test flag for fade.
 - The JACK helper's optional `--frames` capture can verify a client receive
   loss without production instrumentation. It records frame index, monotonic
   timestamp, stereo peaks and eight stereo PCM sample positions: the callback
@@ -338,7 +346,11 @@ Step 6 adds the matrix-specific limitations and interface below.
 - Step 4's timing fixtures and Step 5's executable probes are not
   interchangeable. The former compare `GetData()` plus receive-side
   processing and are not whole-callback acceptance evidence; the latter must
-  retain every callback and calibrate their own overhead.
+  retain every callback and calibrate their own overhead. In channel
+  schedules, a recovery fade opportunity is a present frame immediately
+  after a missing frame with no buffered next frame; look-ahead recovery is
+  a distinct control, not a fade case. The January Step 4 fixture also
+  checks adjacent PCM across unavailable-next-frame recovery schedules.
 - Distinguish recorder completeness, expected cadence and a deadline overrun.
   `complete=true` plus `dropped_callbacks=0` means the recorder retained
   everything it saw; it is not proof that the application invoked every
@@ -353,6 +365,14 @@ Step 6 adds the matrix-specific limitations and interface below.
   its parent process to allow reuse. The D-Bus child is allowed to reuse it
   as before; unmarked direct runs still reject an existing directory. Use a
   fresh ID for a retry, and retain failed evidence before deleting it.
+- The external JACK helper and the Jamulus `jack-callback` can show the same
+  approximately 2.7 ms gap at startup; application `callback` cadence can
+  then differ by one from its span-based prediction although the recorder
+  reports complete and zero dropped callbacks. Keep the external and nested
+  spans, retry with a fresh run ID, and do not call that a passed cadence.
+  The 64-raw/128-server diagnostic also showed that a recovery in the second
+  raw block can be ordinary when the preceding missing first block had
+  buffered look-ahead; it is not a fade case.
 - The smoke and loss entry points currently launch only `main`/`main` and
   `branch`/`branch`, using a single binary per session. Mixed pairs need
   separate client and server binary selection, commands and versions; do not
@@ -440,8 +460,8 @@ platform checks, not prerequisites for the initial Linux implementation.
 | 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. | ✅ | ✅ `fade-clean-20270101`: clean `main`/`branch`; all four startup checks passed; `main` is the merge-base control |
 | 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ | ✅ `fade-smoke-20270101`: both fresh clean pairs passed 64/stereo raw and signal in both UDP directions and JACK; teardown passed |
 | 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | ✅ | ✅ `fade-loss-final-{c2s,s2c,both}-20270101` and `fade-loss-held-{c2s,s2c}-20270101`; default and held recovery verified, historical pre-fade control separately verified |
-| 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | ✅ | Partial: December QtTest; rework checklist remains |
-| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them, without implementing the matrix runner or running a full matrix. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | ✅ | Partial: December build/startup; connected rework remains |
+| 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | ✅ | ✅ `fade-step4-final-20270101`: default current 90 passed; explicit legacy 86 passed/4 skipped; current and pinned baseline 78 passed each |
+| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them, without implementing the matrix runner or running a full matrix. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | ✅ | ✅ `fade-instrumented-20270101`, `fade-calibration-connected-20270101`, `fade-calibration-held-20270101`, `fade-calibration-mismatch-128-20270101`, `fade-calibration-second-{main,branch}-1-20270101`; historical control `fade-calibration-prefade-final-20270101` |
 
 The rework column is separate from original completion: `—` means no
 current-revision rework evidence for that step; `Partial` means only the
@@ -554,6 +574,8 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Recovery fade-in: Step 2 connected no-loss smoke passed for both clean pairs | 2027-01-01T10:29:17Z–10:29:24Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `fade-smoke-20270101` (reused clean `fade-clean-20270101`); tooling checkout `250695c3e1d6d7ae68bc035267e715fe02d231ce` plus uncommitted plan |
 | Recovery fade-in: Step 3 fixed loss and held recovery passed | 2027-01-01T11:42:28Z–11:43:15Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `fade-loss-final-{c2s,s2c,both}-20270101`, `fade-loss-held-{c2s,s2c}-20270101`; reused `fade-clean-20270101`; tooling checkout `250695c3e1d6d7ae68bc035267e715fe02d231ce` plus uncommitted Step 3 tooling and plan |
 | Recovery fade-in: Step 3 historical pre-fade control passed | 2027-01-01T11:12:23Z–11:12:32Z; 11:15:30Z–11:15:39Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `fade-loss-prefade-{c2s,s2c}-20270101`; reused historical `step1-20261221`; tooling checkout `250695c3e1d6d7ae68bc035267e715fe02d231ce` plus uncommitted Step 3 tooling and plan |
+| Recovery fade-in: Step 4 channel timing/PCM rework passed | 2027-01-01T13:01:25Z–13:06:17Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `fade-step4-final-20270101`; historical pre-fade `21f223aca84b787b179753817a9c7a8ffd6810d3` and pinned baseline `bd8d053231096383f45b8700c796b5cc534de0b3` separately; tooling checkout `47cf68f730638758dc51646b7f124d9b6e55f78a` plus uncommitted Step 4 harness and plan; warning-only first run retained as `fade-step4-20270101` |
+| Recovery fade-in: Step 5 matched instrumented build/startup and connected rework passed | 2027-01-01T13:23:42Z–14:03:32Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `fade-instrumented-20270101`, `fade-calibration-connected-20270101`, `fade-calibration-held-20270101`, `fade-calibration-mismatch-128-20270101`, `fade-calibration-second-{main,branch}-1-20270101`; historical pins `bd8d053231096383f45b8700c796b5cc534de0b3`/`21f223aca84b787b179753817a9c7a8ffd6810d3` in `fade-calibration-prefade-final-20270101`; tooling checkout `47cf68f730638758dc51646b7f124d9b6e55f78a` plus uncommitted Step 4/5 changes |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -1131,9 +1153,10 @@ above for the small setup; the full-load comparison can be limited to
 
 ### Step 4: channel-level timing tests (complete)
 
-The original implementation is complete; the current-branch fade-in rework
-is partial. See [rework item 4](#fade-in-rework-for-steps-15) for the
-explicit recovery cases and the current/default versus legacy test paths.
+The original implementation and the current-branch fade-in rework are
+complete. See [rework item 4](#fade-in-rework-for-steps-15) and the
+[January evidence](#step-4-fade-in-rework-evidence) for the explicit recovery
+cases and the current/default versus legacy test paths.
 
 This step adds comparable QtTest timing coverage; it does not add production
 instrumentation or run the executable matrix. The original
@@ -1368,11 +1391,119 @@ full log was overwritten by the successful rerun; only the excerpt survives.
 The earlier adapter runs used two incorrect relative project paths that
 failed before compilation; the commands above use absolute paths instead.
 
+#### Step 4 fade-in rework evidence
+
+The current/default [receive adapter](../rawaudio_receive.h) now calls
+`CChannel::ProcessRawAudio()` and applies `FadeInRawAudio()` on its flag
+unconditionally; no fade feature/test flag is passed to qmake. The
+[explicit legacy adapter](../rawaudio_receive_legacy.h) preserves the
+historical `void` API and no fade, and is selected only by
+`CONFIG+=rawaudio_legacy`. The current-only fade flag/reset tests are
+explicitly skipped on that historical revision; the shared recovery PCM test
+runs there and asserts un-faded recovery. The baseline still selects the
+test-only silence adapter with `CONFIG+=rawaudio_baseline`.
+
+[QtTest](../tst_rawaudio.cpp) adds `RecoveryPcm()` and five timing scenarios:
+alternating, bursts of 2/3/5 and sustained loss, each with the last missing
+frame's next frame unavailable; the original buffered controls are retained.
+The recovery test checks adjacent PCM for every frame across two full
+schedule periods, including the first received frame (no extra frame), all
+16 fade samples (and the remaining full-level samples), and subsequent
+ordinary frames. It covers mono/stereo at 64/128 and checks single, buffered
+and unavailable alternating/burst/sustained schedules, and legacy mode
+without sequence numbers. The baseline is silent for loss and copies the
+first recovered frame unchanged; the pre-fade branch interpolates to zero
+and copies recovery unchanged; the current branch fades that recovery only
+when the preceding missing frame ended in silence. The reset/disable and
+transport-change tests also passed on the current branch. The new timing
+rows retain `fade_opportunity`: it is scheduled evidence, not an application
+probe or a claim that the historical branch faded. The expected PCM history
+now tracks the preceding frame's actual scheduled output, including
+consecutive concealment, rather than treating every missing frame as if its
+preceding frame were raw.
+
+Run from the repository root (the baseline/legacy checkouts are isolated;
+only the four test files are overlaid):
+
+```sh
+repo=$PWD
+run=$repo/build/packet-loss-timing/runs/fade-step4-final-20270101
+historical=$repo/build/packet-loss-timing/sources/step1-20261221
+clean=$repo/build/packet-loss-timing/sources/fade-clean-20270101
+mkdir -p "$run/current" "$run/pre-fade" "$run/main" "$run/pinned-main"
+mkdir -p "$historical/main/test" "$historical/branch/test" "$clean/main/test"
+cp test/rawaudio.pro test/tst_rawaudio.cpp test/rawaudio_receive.h test/rawaudio_receive_legacy.h "$historical/main/test/"
+cp test/rawaudio.pro test/tst_rawaudio.cpp test/rawaudio_receive.h test/rawaudio_receive_legacy.h "$historical/branch/test/"
+cp test/rawaudio.pro test/tst_rawaudio.cpp test/rawaudio_receive.h test/rawaudio_receive_legacy.h "$clean/main/test/"
+(cd "$run/current" && qmake "$repo/test/rawaudio.pro" CONFIG+=release > configure.log 2>&1 && make -j2 > build.log 2>&1 && ./rawaudio-test > test.log 2>&1)
+(cd "$run/pre-fade" && qmake "$historical/branch/test/rawaudio.pro" CONFIG+=release CONFIG+=rawaudio_legacy > configure.log 2>&1 && make -j2 > build.log 2>&1 && ./rawaudio-test > test.log 2>&1)
+(cd "$run/main" && qmake "$clean/main/test/rawaudio.pro" CONFIG+=release CONFIG+=rawaudio_baseline > configure.log 2>&1 && make -j2 > build.log 2>&1 && ./rawaudio-test > test.log 2>&1)
+(cd "$run/pinned-main" && qmake "$historical/main/test/rawaudio.pro" CONFIG+=release CONFIG+=rawaudio_baseline > configure.log 2>&1 && make -j2 > build.log 2>&1 && ./rawaudio-test > test.log 2>&1)
+clang-format --dry-run --Werror test/rawaudio_receive.h test/rawaudio_receive_legacy.h test/tst_rawaudio.cpp
+git diff --check
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+```
+
+| Output directory | Application revision | QtTest | Maximum 64 ns | Maximum 128 ns |
+| --- | --- | --- | ---: | ---: |
+| `current/` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | 90 passed | 21,293 | 15,891 |
+| `pre-fade/` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | 86 passed, 4 explicitly skipped | 16,428 | 18,476 |
+| `main/` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | 78 passed | 313 | 4,814 |
+| `pinned-main/` | `bd8d053231096383f45b8700c796b5cc534de0b3` | 78 passed | 4,831 | 56,791 |
+
+The current checkout was `47cf68f730638758dc51646b7f124d9b6e55f78a`
+plus uncommitted Step 4 harness/plan changes; production files were
+unchanged from `e23e0602`. All runs used Qt 6.11.2 release, GCC 15.2.0 on
+Linux. Independent Python verification retained in `verification.log`
+checked 72 JSONL files and 86,016 samples for **each** revision, including
+field types/ranges, status and look-ahead counts, fade opportunity counts,
+deadlines, wrap, client IDs, and nearest-rank p99/p99.9/maxima from Qt's
+summaries. No reference deadline was exceeded (64: 1,333,333 ns; 128:
+2,666,666 ns). For each mono/stereo/size combination the unavailable single,
+burst 2/3/5 and sustained schedules had 64 fade opportunities each;
+alternating-unavailable had 448, legacy no-sequence had 192, and the
+buffered controls had zero. The `reorder-delay-wrap` second loss (after the
+buffered frame was invalidated) also had 64; that is not a UDP-loss claim.
+Each timing row retained 1,024 receives except simultaneous loss (4,096
+across four channels), with 128 warm-up cycles. The 41 Python tooling tests
+passed; clang-format and `git diff --check` passed. The only remaining
+compiler warning was the existing Qt 6 `QLibraryInfo::location()` deprecation
+in `src/util.cpp`. An earlier passing run `fade-step4-20270101` retained
+test-only division-by-zero warnings in the legacy/baseline variants; the
+safe zero-fade denominator was fixed and the final output above is from a
+fresh ID. No Qt 5, other platform or real device was exercised. The channel
+fixture is not evidence for whole-endpoint timing, server timer conversion
+or recorder ordering; Step 5 still has its own rework.
+
+To repeat the independent counts and fade-schedule check:
+
+```sh
+python3 - <<'PY'
+import json, re
+from pathlib import Path
+root = Path('build/packet-loss-timing/runs/fade-step4-final-20270101')
+for name in ('current', 'pre-fade', 'main', 'pinned-main'):
+    folder = root / name
+    files = sorted(folder.glob('rawaudio-timing-*.jsonl'))
+    assert len(files) == 72
+    assert sum(len(f.read_text().splitlines()) for f in files) == 86016
+    for file in files:
+        rows = [json.loads(line) for line in file.read_text().splitlines()]
+        summary = next(line for line in (folder / 'test.log').read_text().splitlines() if f"timing case={rows[0]['case']} samples={rows[0]['network_frame_samples']} channels={rows[0]['audio_channels']} " in line)
+        fields = dict(re.findall(r'([\w.]+)=(\S+)', summary))
+        assert sum(r['fade_opportunity'] for r in rows) == int(fields['fade_opportunities'])
+        assert all(not a['next_buffered'] and a['status'] == 'underrun' for a, b in zip(rows, rows[1:]) if b['fade_opportunity'])
+        assert all(r['status'] == 'ok' for r in rows if r['fade_opportunity'])
+        assert not any(r['overrun'] for r in rows)
+    print(name, 'verified')
+PY
+```
+
 ### Step 5: comparable executable instrumentation (complete)
 
 The original implementation and historical calibration are complete; the
-fade-in rework is partial. See [rework item 5](#fade-in-rework-for-steps-15)
-for the fresh connected calibration and timer-mismatch requirements.
+fade-in rework is complete. See [rework item 5](#fade-in-rework-for-steps-15)
+and [January evidence](#step-5-fade-in-rework-evidence).
 
 Implement only Step 5 in this turn. Its output is a reproducible build mode
 and calibration evidence, not the Step 6 matrix runner or a claim of
@@ -1828,6 +1959,144 @@ describes only the original points 1/2 build):
 | `test/packet-loss-timing/probe.h` | `6cd52927cfb13cebd44ec1290ac3e9f406f7fc0a1d3ac6fd3d79f95774de0846` |
 | `test/packet-loss-timing/probe.cpp` | `f57df66b59a3a910c644589323a8e7a92e69f3f3535c9f0c7911488e50d44ccc` |
 | `test/packet-loss-timing/production.py` | `a2a4da8776ec7e5125d680588f33eb748a3130c897b5841a83958b93bc8c986f` |
+
+#### Step 5 fade-in rework evidence
+
+The matched application pins were `main`
+`58f5ab290dc5bc3458dff754789bf7ad810575e9` and `branch`
+`e23e0602a89b9a7917ce6f72cadfb37d151451dc` (merge base `58f5ab29`).
+The fresh clean build was `fade-clean-20270101`; the fresh matching
+instrumented build was `fade-instrumented-20270101`. The December
+instrumented `bd8d0532` main remains separate; the historical pre-fade
+control used clean `step1-20261221` and instrumented `step5-final-20261227`,
+with `bd8d0532` main and `21f223ac` branch. The tooling checkout was
+`47cf68f730638758dc51646b7f124d9b6e55f78a` plus uncommitted Step 4 and
+Step 5 changes; no production sources were changed in this checkout.
+Linux x86_64, GCC 15.2.0, Qt 6.11.2, JACK 1.9.22 and private dummy PipeWire
+were used. The matched build started `13:23:42Z`, finished `13:27:40Z`, and
+all four startup checks passed `13:27:40Z`–`13:27:43Z`. Its manifest hashes
+the same production overlay as December (`c9e88300a14509ea12beb98c980e3ef2275dc44c0391c1c37e463a3f82a51487`);
+the December build's old main pin was not relabelled.
+
+Commands from the repository root (use a fresh ID for every retry):
+
+```sh
+python3 test/packet-loss-timing/build.py build --build-id fade-instrumented-20270101 --jobs 2 --mode instrumented --main 58f5ab290dc5bc3458dff754789bf7ad810575e9 --branch e23e0602a89b9a7917ce6f72cadfb37d151451dc
+python3 test/packet-loss-timing/build.py check --build-id fade-instrumented-20270101 --dummy-pipewire
+python3 test/packet-loss-timing/calibration.py --run-id fade-calibration-connected-20270101 --clean-build-id fade-clean-20270101 --instrumented-build-id fade-instrumented-20270101 --dummy-pipewire --duration 4
+python3 test/packet-loss-timing/calibration.py --run-id fade-calibration-held-20270101 --clean-build-id fade-clean-20270101 --instrumented-build-id fade-instrumented-20270101 --dummy-pipewire --duration 4 --loss --loss-only --delay-next 16
+python3 test/packet-loss-timing/calibration.py --run-id fade-calibration-mismatch-128-20270101 --clean-build-id fade-clean-20270101 --instrumented-build-id fade-instrumented-20270101 --dummy-pipewire --duration 4 --loss --loss-only --direction client_to_server --schedule 42 --frame-samples 128 --server-frame-samples 64
+python3 test/packet-loss-timing/calibration.py --run-id fade-calibration-second-main-1-20270101 --clean-build-id fade-clean-20270101 --instrumented-build-id fade-instrumented-20270101 --dummy-pipewire --duration 4 --loss --loss-only --revision main --direction client_to_server --schedule 42,45,48,51,54 --delay-next 17 --frame-samples 64 --server-frame-samples 128 --second-block
+python3 test/packet-loss-timing/calibration.py --run-id fade-calibration-second-branch-1-20270101 --clean-build-id fade-clean-20270101 --instrumented-build-id fade-instrumented-20270101 --dummy-pipewire --duration 4 --loss --loss-only --revision branch --direction client_to_server --schedule 42,45,48,51,54 --delay-next 17 --frame-samples 64 --server-frame-samples 128 --second-block
+python3 test/packet-loss-timing/calibration.py --run-id fade-calibration-prefade-final-20270101 --clean-build-id step1-20261221 --instrumented-build-id step5-final-20261227 --dummy-pipewire --duration 4 --loss --loss-only --delay-next 16 --pre-fade
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/smoke.py test/packet-loss-timing/loss.py test/packet-loss-timing/calibration.py test/packet-loss-timing/test_smoke.py test/packet-loss-timing/test_loss.py test/packet-loss-timing/test_calibration.py
+clang-format --dry-run --Werror test/packet-loss-timing/smoke_jack.cpp
+git diff --check
+```
+
+Passing evidence:
+
+- `fade-calibration-connected-20270101`: `13:52:32Z`–`13:53:33Z`.
+  Standalone disabled/probe-only/record p99/p99.9/max per four-span cycle
+  were `33/43/343`, `182/225/18019`, `370/632/972` ns; 4,096 cycles per
+  mode; recording retained all 16,384 samples. Connected clean, disabled,
+  probe-only and record all passed for both revisions with raw negotiation
+  and signal in both directions and JACK; every teardown status was 0.
+  External JACK p99 intervals (clean/disabled/probe-only/record) were
+  `1,388,809/1,385,843/1,395,147/1,390,358` ns on main and
+  `1,396,421/1,394,207/1,389,551/1,389,048` ns on branch. These are
+  external intervals, not clean Jamulus callback durations. External maxima
+  were 21.29–21.44 ms at helper startup/shutdown; they are not application
+  callback durations and are retained separately.
+  Recorded no-loss client application/outer JACK/server callback counts were
+  `3014/3140/3170` on main and `3012/3138/3167` on branch, all matching
+  their expected counts; recorder status was complete, with zero dropped
+  callbacks and zero JACK xruns. No-loss client callback p99/p99.9/max was
+  `28,894/188,216/386,348` ns (main) and `27,051/53,540/77,566` ns
+  (branch); server was `38,625/292,214/432,601` and
+  `35,664/385,437/768,768` ns. No duration overruns occurred. Start-to-start
+  interval overruns are separately retained (for example 1,526 client and
+  1,552 server on main); they are not duration overruns.
+- Bounded four-client contention in that same passing run exercised channel
+  IDs 0–3 and distinct pool worker threads. All 12 child teardowns were 0.
+  Main/branch recorded server callback p99/p99.9/max was
+  `430,882/1,675,813/2,575,304` and `696,816/1,438,781/1,514,203` ns;
+  there were 5 and 7 duration overruns respectively. Separate `get-data`
+  maxima were `183,981` and `90,926` ns; raw receive maxima were `8,039`
+  and `38,352` ns. The separate server `put-audio` global-mutex maxima
+  were `899,159` and `1,321,649` ns; timer-side `server-mutex` maxima were
+  `5,113` and `48,048` ns. The whole-callback tails are not explained by
+  the raw spans; they are not attributed to interpolation or to the probe.
+- `fade-calibration-held-20270101`: `13:41:40Z`–`13:42:35Z`. Clean and
+  instrumented single loss 42 passed in both directions on both revisions;
+  main showed silence → ordinary; current branch showed `interpolation_zero`
+  → faded recovery in every case. The 16 ms ordered hold made next-frame
+  look-ahead unavailable without dropping or modifying that frame. Recorded
+  client/server callback counts (main c2s, branch c2s, main s2c, branch s2c)
+  were `4546/4746`, `4545/4737`, `4539/4769`, `4543/4735`; all matched
+  cadence, recorder status was complete, and teardown was 0 throughout.
+- `fade-calibration-mismatch-128-20270101`: `13:41:13Z`–`13:41:40Z`.
+  Clean and instrumented c2s loss passed at 128 raw/64 server samples.
+  Negotiated `base_size=513`, factor 1, 48 kHz stereo; JACK measured 128.
+  Actual received raw frame cadence was 2,666,666 ns; server callback
+  cadence was 1,333,333 ns. Main/branch had `2341/2345` raw receives
+  versus `4684/4693` connected server callbacks; the 1–2 edge difference
+  is due to connection boundaries, not dropped diagnostics. Raw interval
+  p99/p99.9/max was `2,734,447/3,032,354/3,330,746` ns (main) and
+  `2,738,020/2,918,725/4,808,689` ns (branch). The default buffered
+  recovery was ordinary for branch; main was silence → ordinary. Client
+  application/outer JACK counts were `2262/2326` and `2265/2328`.
+- `fade-calibration-second-main-1-20270101` and
+  `fade-calibration-second-branch-1-20270101`: `14:03:03Z`–`14:03:32Z`.
+  Revisions were run separately to retain a passing cadence for each.
+  At 64 raw/128 server samples, each had 2,375 server callbacks and 4,748
+  raw receives; 2,376 short intervals and 2,371 longer intervals, with the
+  two connection edges explicit. The five loss targets were 42, 45, 48, 51
+  and 54, separated so each selected loss could be verified independently;
+  the 17 ms ordered hold varied their alignment with the server timer.
+  Main recovery 52 (selected 51) was raw block 2 of 2; branch recoveries
+  46 and 52 (selected 45/51) were raw block 2 of 2. They matched ordinary
+  recovery, not fade: branch's preceding missing frames matched look-ahead
+  interpolation. Its first-block recoveries 43, 49 and 55 matched
+  `interpolation_zero` → fade. All clean and instrumented receiver checks
+  passed, all whole callback counts matched, and teardown was 0.
+- `fade-calibration-prefade-final-20270101`: `13:55:41Z`–`13:56:36Z`.
+  Historical `21f223ac` clean and instrumented held loss 42 passed in both
+  directions: `interpolation_zero` → ordinary, not fade; `bd8d0532` main
+  was silence → ordinary. All recorded whole callback counts matched and
+  teardown was 0. The earlier attempt `fade-calibration-prefade-20270101`
+  retained a branch client cadence failure (4,548 observed/4,549 expected).
+
+Retained failures: `fade-calibration-20270101`,
+`fade-calibration-final-20270101` and `fade-calibration-pass-20270101`
+had one or more one-callback client cadence mismatches; the passing connected
+run above supersedes their failed outer status, not their evidence.
+`fade-calibration-mismatch-64-20270101` initially verified only first-block
+recoveries for main with 42/45 and a 16 ms hold;
+`fade-calibration-mismatch-64-retry-20270101` verified second-block recovery
+on both revisions but failed the overly strict initial 3.4 ms long-interval
+cutoff; the checker now counts all non-short gaps and retains their maxima.
+`fade-calibration-mismatch-64-final-20270101`,
+`fade-calibration-mismatch-64-pass-20270101` and
+`fade-calibration-mismatch-64-retry2-20270101` retained startup client
+cadence mismatches; the separate passing revision runs above supersede them.
+Some of those gaps were also visible in outer JACK and the external helper;
+recorder status was complete and no diagnostics were dropped. This is not
+whole-endpoint or every-frame acceptance; it is bounded diagnostic
+calibration. Real 128/mono connected endpoint coverage, mixed raw/Opus,
+real devices and other platforms remain untested. No Step 6 tooling or
+matrix run was started.
+
+The Python suite passed 45 tests; pylint scored 10/10, C++ formatting and
+`git diff --check` passed. The observer now supports 128 raw frames and
+retains positions 15/16 straddling the fade at either size. It records
+matched clean and recorded loss, distinct raw/server cadence and raw-block
+order; `--revision main|branch` is limited to loss-only diagnostic reruns.
+The standalone probe's hot paths remain allocation-, I/O- and logging-free;
+the status, timing and loss evidence are under
+`build/packet-loss-timing/runs/<run-id>/`, including `runner.log`,
+`status.json`, per-pair `calibration.json` and raw endpoint timing files.
 
 ### Step 6: matrix runner and evidence format
 

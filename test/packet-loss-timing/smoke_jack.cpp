@@ -63,9 +63,9 @@ int Process ( jack_nframes_t frames, void* arg )
         frame.positions[0]      = 0;
         frame.positions[1]      = std::min ( 1u, last );
         frame.positions[2]      = std::min ( 2u, last );
-        frame.positions[3]      = std::min ( frames / 4 > 0 ? frames / 4 - 1 : 0, last );
-        frame.positions[4]      = std::min ( frames / 4, last );
-        frame.positions[5]      = frames / 2;
+        frame.positions[3]      = std::min ( 15u, last );
+        frame.positions[4]      = std::min ( 16u, last );
+        frame.positions[5]      = std::min ( 32u, last );
         frame.positions[6]      = last > 0 ? last - 1 : 0;
         frame.positions[7]      = last;
     }

@@ -99,6 +99,10 @@ def jack_frame(index, timestamp, data):
 class LossTests(unittest.TestCase):
     """Exercise scheduling and fallback independently of JACK."""
 
+    def test_128_positions_straddle_fade_and_final_samples(self):
+        self.assertEqual(loss.sample_positions(64), [0, 1, 2, 15, 16, 32, 62, 63])
+        self.assertEqual(loss.sample_positions(128), [0, 1, 2, 15, 16, 32, 126, 127])
+
     def test_wrap_and_direction_select_once_after_arm(self):
         schedule = loss.LossSchedule(("client_to_server",), loss.parse_schedule("254-1"))
         for sequence in (254, 255, 0, 1):

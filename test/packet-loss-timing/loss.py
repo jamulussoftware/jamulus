@@ -117,7 +117,7 @@ class LossSchedule:
                 if set(target) - self.used[direction]}
 
 
-def capture_frames(log):
+def capture_frames(log, channels=2):
     """Read JACK's optional per-callback signal capture, outside the callback."""
     frames = []
     if not log.exists():
@@ -126,19 +126,19 @@ def capture_frames(log):
         if line.startswith("frame "):
             fields = dict(field.split("=", 1) for field in line.split()[1:])
             frame = {"index": int(fields["index"]), "timestamp_ns": int(fields["time_ns"]),
-                     "peak": [float(fields["left_peak"]), float(fields["right_peak"])]}
+                     "peak": [float(fields["left_peak"]), float(fields["right_peak"])][:channels]}
             if "positions" in fields:
                 frame["positions"] = list(map(int, fields["positions"].split(",")))
                 frame["samples"] = [list(map(float, fields[key].split(",")))
-                                    for key in ("left_samples", "right_samples")]
+                                    for key in ("left_samples", "right_samples")][:channels]
             frames.append(frame)
     return frames
 
 
 def sample_positions(size):
     """Capture adjacent recovery samples and both sides of the 16-sample fade."""
-    return [0, min(1, size - 1), min(2, size - 1), max(0, size // 4 - 1),
-            size // 4, size // 2, max(0, size - 2), max(0, size - 1)]
+    return [0, min(1, size - 1), min(2, size - 1), min(15, size - 1),
+            min(16, size - 1), min(32, size - 1), max(0, size - 2), max(0, size - 1)]
 
 
 def raw_samples(data, transport, index, positions):
@@ -338,7 +338,7 @@ def silent_window(records, start, end, minimum=4):
     current = 0
     for record in records:
         if start <= record["timestamp_ns"] <= end:
-            if len(record["peak"]) == 2 and max(record["peak"]) < 0.01:
+            if len(record["peak"]) in (1, 2) and max(record["peak"]) < 0.01:
                 current += 1
                 best = max(best, current)
             else:
@@ -552,7 +552,7 @@ class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attr
         result = {"missing": self.schedule.missing(), "dropped": {}, "forwarded": {},
                   "controls": {}, "groups": {}, "endpoint_silence": {}, "receiver_checks": {},
                   "selected": {}, "failures": []}
-        frames = capture_frames(self.directory / "jack.log")
+        frames = capture_frames(self.directory / "jack.log", self.transport["channels"])
         jack_log = self.directory / "jack.log"
         if jack_log.exists() and "JACK frame capture overflow" in jack_log.read_text():
             result["failures"].append("JACK frame capture overflow")
@@ -608,8 +608,8 @@ def run_pair(name, binary, directory, args, environment):
             result["transport"] = session.transport
             result["raw_supported"] = session.raw_supported
             result["client_id"] = session.client_id
-            if not smoke.valid_jack(result["jack"]):
-                raise ValueError("JACK buffer or captured stereo signal did not match")
+            if not smoke.valid_jack(result["jack"], getattr(args, "frame_samples", 64)):
+                raise ValueError("JACK buffer or captured signal did not match")
             for direction in result["directions"].values():
                 if (direction["packets"] < 20 or direction["signal_packets"] < 20 or
                         any(value < 0.12 for value in direction["peak"])):

@@ -43,7 +43,7 @@ def interpolated(previous, following):
 def samples(data):
     """Select the samples captured by JACK from raw stereo PCM."""
     values = struct.unpack("=128h", data[:-1])
-    return [[values[index * 2 + channel] / 32768 for index in (0, 1, 16, 32, 63)]
+    return [[values[index * 2 + channel] / 32768 for index in loss.sample_positions(64)]
             for channel in range(2)]
 
 
@@ -53,10 +53,20 @@ def scaled(data, gain):
     return struct.pack("=128h", *(round(value * gain) for value in values)) + data[-1:]
 
 
+def faded(data):
+    """Create the first 16 samples of a faded recovery frame."""
+    values = list(struct.unpack("=128h", data[:-1]))
+    for index in range(32):
+        numerator = values[index] * (index // 2 + 1)
+        values[index] = numerator // 16 if numerator >= 0 else -((-numerator) // 16)
+    return struct.pack("=128h", *values) + data[-1:]
+
+
 def session_at(directory, direction, schedule):
     """Prepare an injector without launching any child processes."""
     args = argparse.Namespace(direction=direction, schedule=loss.parse_schedule(schedule),
-                              mode="sequence", schedule_id="fixed", duration=0.1, warmup=0.1)
+                              mode="sequence", schedule_id="fixed", duration=0.1, warmup=0.1,
+                              pre_fade=False, delay_next=0)
     session = loss.LossSession("main", Path("binary"), Path(directory), args, {})
     session.transport = transport()
     session.front, session.back = Mock(), Mock()
@@ -208,6 +218,7 @@ class LossTests(unittest.TestCase):
                 with self.subTest(direction=direction, concealed=concealed), \
                      tempfile.TemporaryDirectory() as directory:
                     session = session_at(directory, direction, "42")
+                    session.name = "branch" if concealed else "main"
                     controls(session)
                     previous = raw(41, phase=0)
                     selected = raw(42, phase=64)
@@ -221,15 +232,19 @@ class LossTests(unittest.TestCase):
                         receiver = bytes(256) + b"\x2a"
                     if direction == "client_to_server":
                         send(session, "server_to_client", receiver, 4_000_000)
+                        send(session, "server_to_client", following, 5_500_000)
                         frames = []
                     else:
-                        frames = [jack_frame(0, 4_000_000, receiver)]
+                        frames = [jack_frame(0, 4_000_000, receiver),
+                                  jack_frame(1, 5_500_000, following)]
                     with patch("loss.capture_frames", return_value=frames):
                         result = session.verification()
                     self.assertTrue(result["passed"], result["failures"])
                     self.assertEqual(result["receiver_checks"][direction + "/0"]["sequence"], 42)
                     self.assertEqual(result["receiver_checks"][direction + "/0"]["matched"],
                                      "interpolation" if concealed else "silence")
+                    self.assertEqual(result["receiver_checks"][direction + "/0"]["recovery"]
+                                     ["matched"], "ordinary")
 
     def test_single_loss_rejects_forwarded_audio_or_missing_receiver_evidence(self):
         for receiver in (raw(42, phase=64), None):
@@ -249,6 +264,7 @@ class LossTests(unittest.TestCase):
     def test_server_echo_accounts_for_fade_gain_when_matching_single_loss(self):
         with tempfile.TemporaryDirectory() as directory:
             session = session_at(directory, "client_to_server", "42")
+            session.name = "branch"
             controls(session)
             previous = raw(41, phase=0)
             selected = raw(42, phase=64)
@@ -259,12 +275,103 @@ class LossTests(unittest.TestCase):
             send(session, "server_to_client", scaled(raw(40), 0.7), 1_500_000)
             send(session, "server_to_client", scaled(interpolated(previous, following), 0.7),
                  4_000_000)
+            send(session, "server_to_client", scaled(following, 0.7), 5_500_000)
             send(session, "server_to_client", scaled(raw(44), 0.7), 6_000_000)
             with patch("loss.capture_frames", return_value=[]):
                 result = session.verification()
             self.assertTrue(result["passed"], result["failures"])
             self.assertAlmostEqual(result["receiver_checks"]["client_to_server/0"]["gain"][0],
                                    0.7, places=2)
+            self.assertEqual(result["receiver_checks"]["client_to_server/0"]["recovery"]
+                             ["matched"], "ordinary")
+
+    def test_recovery_verifies_the_current_fade_but_not_on_the_pre_fade_control(self):
+        for direction in loss.DIRECTIONS:
+            for pre_fade in (False, True):
+                with self.subTest(direction=direction, pre_fade=pre_fade), \
+                     tempfile.TemporaryDirectory() as directory:
+                    session = session_at(directory, direction, "42")
+                    session.name = "branch"
+                    session.args.pre_fade = pre_fade
+                    controls(session)
+                    previous = raw(41, phase=0)
+                    selected = raw(42, phase=64)
+                    following = raw(43, phase=128)
+                    send(session, direction, previous, 1_000_000)
+                    send(session, direction, selected, 2_000_000)
+                    send(session, direction, following, 3_000_000)
+                    receiver = (following if pre_fade else faded(following))
+                    if direction == "client_to_server":
+                        send(session, "server_to_client", interpolated(previous, following),
+                             4_000_000)
+                        send(session, "server_to_client", receiver, 5_500_000)
+                        frames = []
+                    else:
+                        frames = [jack_frame(0, 4_000_000, interpolated(previous, following)),
+                                  jack_frame(1, 5_500_000, receiver)]
+                    with patch("loss.capture_frames", return_value=frames):
+                        result = session.verification()
+                    recovery = result["receiver_checks"][direction + "/0"]["recovery"]
+                    self.assertEqual(recovery["matched"], "ordinary" if pre_fade else "fade")
+                    self.assertEqual(recovery["expected_for_revision"], pre_fade)
+                    self.assertEqual(result["passed"], pre_fade)
+
+    def test_recovery_requires_adjacent_pcm_and_rejects_an_unexpected_fade_on_main(self):
+        with tempfile.TemporaryDirectory() as directory:
+            session = session_at(directory, "server_to_client", "42")
+            controls(session)
+            send(session, "server_to_client", raw(41), 1_000_000)
+            send(session, "server_to_client", raw(42, phase=64), 2_000_000)
+            following = raw(43, phase=128)
+            send(session, "server_to_client", following, 3_000_000)
+            for frames in ([], [jack_frame(0, 4_000_000, bytes(256) + b"\0")],
+                           [jack_frame(0, 4_000_000, bytes(256) + b"\0"),
+                            jack_frame(1, 5_500_000, faded(following))]):
+                with patch("loss.capture_frames", return_value=frames):
+                    result = session.verification()
+                self.assertFalse(result["passed"])
+            self.assertEqual(result["receiver_checks"]["server_to_client/0"]["recovery"]
+                             ["matched"], "fade")
+
+    def test_recovery_fades_when_missing_frame_had_no_lookahead(self):
+        with tempfile.TemporaryDirectory() as directory:
+            session = session_at(directory, "server_to_client", "42")
+            session.name = "branch"
+            controls(session)
+            previous = raw(41)
+            send(session, "server_to_client", previous, 1_000_000)
+            send(session, "server_to_client", raw(42, phase=64), 2_000_000)
+            following = raw(43, phase=128)
+            send(session, "server_to_client", following, 3_000_000)
+            concealed = interpolated(previous, bytes(257))
+            frames = [jack_frame(0, 4_000_000, concealed),
+                      jack_frame(1, 5_500_000, faded(following))]
+            with patch("loss.capture_frames", return_value=frames):
+                result = session.verification()
+            check = result["receiver_checks"]["server_to_client/0"]
+            self.assertEqual(check["matched"], "interpolation_zero")
+            self.assertEqual(check["recovery"]["matched"], "fade")
+            self.assertTrue(check["recovery"]["expected_for_revision"])
+            self.assertTrue(result["passed"])
+
+    def test_delay_next_holds_later_audio_in_order_without_dropping_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            session = session_at(directory, "client_to_server", "42")
+            session.args.delay_next = 16
+            send(session, "client_to_server", raw(42), 1_000_000)
+            send(session, "client_to_server", raw(43), 2_000_000)
+            send(session, "client_to_server", raw(44), 3_000_000)
+            session.back.sendto.assert_not_called()
+            with patch("loss.time.monotonic_ns", return_value=4_000_000):
+                self.assertAlmostEqual(session.receive_timeout(), 0.014)
+            with patch("loss.time.monotonic_ns", return_value=18_000_000):
+                self.assertAlmostEqual(session.receive_timeout(), 0.001)
+            self.assertEqual(session.back.sendto.call_args_list, [call(raw(43), session.server)])
+            with patch("loss.time.monotonic_ns", return_value=19_000_000):
+                self.assertEqual(session.receive_timeout(), 0.1)
+            self.assertEqual(session.back.sendto.call_args_list[-1], call(raw(44), session.server))
+            self.assertEqual(session.events[1]["action"], "forward")
+            self.assertIn('"action": "forwarded-delayed"', session.loss_log.getvalue())
 
     def test_multiframe_counts_datagrams_but_verifies_each_selected_group(self):
         with tempfile.TemporaryDirectory() as directory:

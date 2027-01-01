@@ -21,8 +21,9 @@ start the next step after completing its assigned step.
 
 The production revision `e23e0602a89b9a7917ce6f72cadfb37d151451dc` changes
 behaviour after the earlier evidence was collected. The current branch tip
-`6f446afa0f0ea07fa122916a09f054bbee2946d2` adds only test/tooling and plan
-changes after that revision. The earlier branch pin
+`250695c3e1d6d7ae68bc035267e715fe02d231ce` adds only test/tooling and plan
+changes after that revision (including `6f446afa0f0ea07fa122916a09f054bbee2946d2`).
+The earlier branch pin
 `21f223aca84b787b179753817a9c7a8ffd6810d3` remains the pre-fade control;
 do not relabel its results as the current branch. The new code returns a flag
 from `CChannel::ProcessRawAudio()` when a received frame follows a concealed
@@ -117,10 +118,13 @@ checkout separately, and retain failures. Use
 `e23e0602a89b9a7917ce6f72cadfb37d151451dc` as the current production pin
 and `21f223aca84b787b179753817a9c7a8ffd6810d3` as the historical pre-fade
 control unless a newer production revision is explicitly selected and
-recorded. Pin `main` to `bd8d053231096383f45b8700c796b5cc534de0b3` for
-comparability; current local `main` and the branch merge base are
-`58f5ab290dc5bc3458dff754789bf7ad810575e9`. If selecting that newer
-`main` instead, also build and report the merge-base control. The rework
+recorded. The original clean and instrumented comparison pins `main` to
+`bd8d053231096383f45b8700c796b5cc534de0b3`. For Step 1 rework, select
+`58f5ab290dc5bc3458dff754789bf7ad810575e9`: it is local `main`, the branch
+merge base, and the remote `main` of both `origin` and `upstream` (verified
+with `git ls-remote`). That same main build is the merge-base control; no
+separate base build is needed. Keep the earlier `bd8d0532` evidence labelled
+as its own pin. The rework
 column in the implementation table tracks this checklist, not the December
 original completion marks.
 
@@ -196,7 +200,7 @@ Example rework invocations (substitute a unique date/ID on each retry;
 retain the prior output and the actual commands in the history):
 
 ```sh
-main=bd8d053231096383f45b8700c796b5cc534de0b3
+main=58f5ab290dc5bc3458dff754789bf7ad810575e9
 branch=e23e0602a89b9a7917ce6f72cadfb37d151451dc
 python3 test/packet-loss-timing/build.py build --build-id fade-clean-YYYYMMDD --jobs 2 --main "$main" --branch "$branch"
 python3 test/packet-loss-timing/build.py check --build-id fade-clean-YYYYMMDD --dummy-pipewire
@@ -299,12 +303,13 @@ Step 6 adds the matrix-specific limitations and interface below.
   compilation, and do not report an old pin as the current branch.
 - The JACK helper's optional `--frames` capture can verify a client receive
   loss without production instrumentation. It records frame index, monotonic
-  timestamp, stereo peaks and five stereo PCM sample positions: the callback
+  timestamp, stereo peaks and eight stereo PCM sample positions: the callback
   fills a bounded ring and the reader logs it outside the callback. The real
   client's baseline fills a missing raw frame with silence; the branch may
   instead interpolate or fade. Frame peaks are supporting evidence, not proof
   of a single loss or of a recovery jump; the latter requires adjacent PCM
-  samples and an explicit metric.
+  samples and an explicit metric. The original runs retained five positions;
+  the Step 3 rework captures `0,1,2,15,16,32,62,63` at 64 samples.
 - The server echo is subject to fade-in gain; it is not necessarily identical
   in amplitude to the client's input. When verifying a single client-to-server
   loss against known input PCM, estimate the gain from nearby non-silent echo
@@ -368,6 +373,15 @@ Step 6 adds the matrix-specific limitations and interface below.
   interpolate where the baseline is silent. The separate recovery-jump
   investigation needs a periodic schedule, not a reuse of this one-shot
   schedule.
+- The default server timer can emit two 64-sample raw echo frames within
+  about 0.3 ms, followed by a gap of about 2.4 ms. When matching immediate
+  recovery, compare the next outgoing echo sequence, not a fixed 0.3 ms
+  minimum interval; outgoing and incoming counters are independent. The
+  64-sample JACK receiver is separate and has about 1.33 ms between frames.
+  To test unavailable look-ahead without introducing out-of-order packets,
+  the Step 3 injector can hold subsequent audio in order for 16 ms after
+  dropping the selected frame. It does not drop or alter those held frames
+  or delay control traffic; this is a diagnostic, not a periodic schedule.
 - An isolated instrumentation overlay can be reproducible without modifying
   the pinned `Jamulus.pro`: Step 5 uses an untracked root qmake wrapper
   that includes the revision's unchanged project and conditionally adds the
@@ -423,9 +437,9 @@ platform checks, not prerequisites for the initial Linux implementation.
 
 | Step | Scope for one turn | Done when | Original completion | Fade-in rework completed |
 | --- | --- | --- | --- | --- |
-| 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. | ✅ | — |
-| 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ | — |
-| 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | ✅ | — |
+| 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. | ✅ | ✅ `fade-clean-20270101`: clean `main`/`branch`; all four startup checks passed; `main` is the merge-base control |
+| 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ | ✅ `fade-smoke-20270101`: both fresh clean pairs passed 64/stereo raw and signal in both UDP directions and JACK; teardown passed |
+| 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | ✅ | ✅ `fade-loss-final-{c2s,s2c,both}-20270101` and `fade-loss-held-{c2s,s2c}-20270101`; default and held recovery verified, historical pre-fade control separately verified |
 | 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | ✅ | Partial: December QtTest; rework checklist remains |
 | 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them, without implementing the matrix runner or running a full matrix. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | ✅ | Partial: December build/startup; connected rework remains |
 
@@ -480,10 +494,11 @@ branch tip, which also contains test-only commits. For fade-in rework, use
 the fresh Step 1 clean build and pin the current production revision
 `e23e0602a89b9a7917ce6f72cadfb37d151451dc`; retain the old branch pin as
 the pre-fade control. The current `main` and branch
-merge base is `58f5ab290dc5bc3458dff754789bf7ad810575e9`; its only change
-relative to the pinned main is to `src/util.h`. A separate base control is
-not required for the Step 5 comparison with the pinned main; if building
-current `main` instead, also build and report the base control. See
+merge base is `58f5ab290dc5bc3458dff754789bf7ad810575e9`. Relative to the
+historical main pin it changes `src/util.h` and adds `src/README.md`. The
+Step 1 rework uses this current main as its own base control; no separate
+build is required. Step 5's historical pinned comparison remains distinct.
+See
 [COMPILING.md](../../COMPILING.md) for platform instructions. Use
 `build/packet-loss-timing/` for builds and generated evidence; it is ignored
 by Git. Keep tooling in `test/packet-loss-timing/`.
@@ -535,6 +550,10 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Recovery fade-in: instrumented build retry failed; Git status marker on main checkout | 2026-12-31T19:36:18Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `fade-instrumented-20261231`; `manifest-attempt-2.json` |
 | Recovery fade-in: instrumented build passed; both client/server startup checks passed | 2026-12-31T19:38:58Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `fade-instrumented-20261231`; build passed `19:40:55Z`; startup `19:41:35Z`; tooling checkout `e23e0602a89b9a7917ce6f72cadfb37d151451dc` plus uncommitted overlay/tooling changes |
 | Recovery fade-in: compatibility and plan updates committed; no new executable build | 2026-12-31T19:44:40Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `6f446afa0f0ea07fa122916a09f054bbee2946d2` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `ec51515de258afdd7a17b9dc5900e56dbcd7cbba` (test compatibility), then `6f446afa0f0ea07fa122916a09f054bbee2946d2` (plan/tooling); production still `e23e0602a89b9a7917ce6f72cadfb37d151451dc` |
+| Recovery fade-in: Step 1 clean rework passed, including all four startup checks | 2027-01-01T10:20:52Z (build); 10:24:50Z (startup) | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `fade-clean-20270101`; build finished `10:24:50Z`, startup `10:24:53Z`; tooling checkout `250695c3e1d6d7ae68bc035267e715fe02d231ce` plus uncommitted plan; no separate base build |
+| Recovery fade-in: Step 2 connected no-loss smoke passed for both clean pairs | 2027-01-01T10:29:17Z–10:29:24Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `fade-smoke-20270101` (reused clean `fade-clean-20270101`); tooling checkout `250695c3e1d6d7ae68bc035267e715fe02d231ce` plus uncommitted plan |
+| Recovery fade-in: Step 3 fixed loss and held recovery passed | 2027-01-01T11:42:28Z–11:43:15Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `fade-loss-final-{c2s,s2c,both}-20270101`, `fade-loss-held-{c2s,s2c}-20270101`; reused `fade-clean-20270101`; tooling checkout `250695c3e1d6d7ae68bc035267e715fe02d231ce` plus uncommitted Step 3 tooling and plan |
+| Recovery fade-in: Step 3 historical pre-fade control passed | 2027-01-01T11:12:23Z–11:12:32Z; 11:15:30Z–11:15:39Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `fade-loss-prefade-{c2s,s2c}-20270101`; reused historical `step1-20261221`; tooling checkout `250695c3e1d6d7ae68bc035267e715fe02d231ce` plus uncommitted Step 3 tooling and plan |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -579,6 +598,45 @@ already running JACK/PipeWire instance instead, omit it and pass
 For the fade-in rework, use a new build ID and explicit `--main`/`--branch`
 pins as itemised [above](#fade-in-rework-for-steps-15); the fresh clean build
 is a separate prerequisite from the retained instrumented build.
+
+The Step 1 rework completed on 2027-01-01 under `fade-clean-20270101`:
+
+```sh
+git ls-remote origin refs/heads/main
+git ls-remote upstream refs/heads/main
+python3 test/packet-loss-timing/build.py build --build-id fade-clean-20270101 --jobs 2 --main 58f5ab290dc5bc3458dff754789bf7ad810575e9 --branch e23e0602a89b9a7917ce6f72cadfb37d151451dc
+python3 test/packet-loss-timing/build.py check --build-id fade-clean-20270101 --dummy-pipewire
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/test_build.py
+```
+
+Both remote main refs returned `58f5ab290dc5bc3458dff754789bf7ad810575e9`;
+it is also local `main` and the merge base with the fade revision. The build
+helper therefore built just `main` and `branch`; no separate `base` binary was
+needed. The checkout for the tooling was
+`250695c3e1d6d7ae68bc035267e715fe02d231ce` (plan updates uncommitted);
+the production pins were `58f5ab290dc5bc3458dff754789bf7ad810575e9` and
+`e23e0602a89b9a7917ce6f72cadfb37d151451dc`.
+The build passed at `2027-01-01T10:24:50Z`; both standalone headless server
+and real client checks passed for each binary at `10:24:53Z`. The versions
+were `3.12.6dev-58f5ab29` and `3.12.6dev-e23e0602`. The same release
+configuration as the original clean baseline was used: `/usr/bin/qmake
+Jamulus.pro CONFIG+=release` and `/usr/bin/make -j2 release`, on Linux
+x86_64, Qt 6.11.2 (`/opt/Qt/6.11.2/gcc_64`), GCC 15.2.0 and JACK 1.9.22.
+The startup helper used `pw-jack -p 64` with a private D-Bus/PipeWire session
+and the system configuration; this verifies startup only, not a connected
+raw session or an actual 64-sample callback. The 36 Python tooling tests
+passed; pylint scored 10/10. No build or startup failure occurred.
+
+The clean binaries are `build/packet-loss-timing/bins/fade-clean-20270101/{main,branch}`;
+the evidence is under `build/packet-loss-timing/runs/fade-clean-20270101/`:
+`manifest.json`, `main-build.log`, `branch-build.log`, `startup.json`,
+`main-server.log`, `main-client.log`, `branch-server.log`, `branch-client.log`
+and `pipewire-dbus.log`. The original clean main `bd8d0532` and the
+instrumented `fade-instrumented-20261231` main are not the same revision as
+this fresh `58f5ab29` main. If Step 5 uses this clean main for a matched
+comparison, its instrumented main must also use `58f5ab29`; retain the old
+instrumented pin separately rather than relabelling it.
 
 The `step1-20261221` clean builds passed for `main`
 (`bd8d053231096383f45b8700c796b5cc534de0b3`) and `branch`
@@ -665,7 +723,8 @@ the setting alone. See [settings.cpp](../../src/settings.cpp#L629),
 
 The fade-in rework reruns this connected check on the fresh clean build;
 see [rework item 2](#fade-in-rework-for-steps-15). Historical smoke evidence
-does not verify the current branch.
+does not verify the current branch. The rework completed on 2027-01-01;
+the commands and results are recorded [below](#step-2-implementation-and-evidence).
 
 Step 1's `check` command only starts each binary separately: the server gets
 no client, and the client gets no `-c` argument. It waits for startup log
@@ -818,6 +877,54 @@ confirms the original pinned `main` still passes Step 2, not a new build of
 the current `main` tip. Evidence:
 `build/packet-loss-timing/runs/step2-20261227-main-retry/status.json`.
 
+The fade-in Step 2 rework passed on 2027-01-01 under `fade-smoke-20270101`,
+using the fresh clean `fade-clean-20270101` executables. The application
+revisions were `58f5ab290dc5bc3458dff754789bf7ad810575e9` (`main`) and
+`e23e0602a89b9a7917ce6f72cadfb37d151451dc` (`branch`); the tooling
+checkout was `250695c3e1d6d7ae68bc035267e715fe02d231ce` plus uncommitted
+plan changes. The command ran for three seconds of observation per pair
+after negotiation, plus startup and teardown:
+
+```sh
+python3 test/packet-loss-timing/smoke.py --build-id fade-clean-20270101 --run-id fade-smoke-20270101 --dummy-pipewire
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/build.py test/packet-loss-timing/smoke.py test/packet-loss-timing/test_build.py test/packet-loss-timing/test_smoke.py
+clang-format --dry-run --Werror test/packet-loss-timing/smoke_jack.cpp
+git diff --check
+```
+
+Both pairs connected; in each, server message 36 advertised raw support
+before client message 20, which first advertised 256 bytes with no counter
+and finally 257 bytes with counter. The final transport was 48 kHz, stereo,
+64 samples, factor 1, codec 3, flags 1. The UDP observer forwarded datagrams
+unchanged; it injected no loss. No counter gaps were observed in either
+direction. The known 440/660 Hz tones were verified in both directions and
+the captured JACK output. The first client-to-server packet in each pair was
+uncountered; this is included in the raw packet total but not the counter
+total.
+
+| Pair | UDP client → server (raw/countered) | UDP server → client (raw/countered) | UDP peak (L/R), both directions | UDP fitted tone (L/R), both directions | JACK 64-sample frames | JACK peak (L/R) | JACK rolling RMS (L/R) | Teardown |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `main`/`main` | 2418/2417 | 2417/2417 | 0.24997/0.19998 | 0.24997/0.19998 | 2245 | 0.24741/0.19785 | 0.16768/0.13406 | server/client/JACK: 0/0/0 |
+| `branch`/`branch` | 2421/2420 | 2420/2420 | 0.24997/0.19998 | 0.24997/0.19998 | 2246 | 0.24741/0.19794 | 0.16750/0.13411 | server/client/JACK: 0/0/0 |
+
+The JACK status snapshots above were taken before teardown; each pair's log
+also retained a final rolling RMS of about 0.1766/0.1413 and peaks of
+0.24998/0.19999. The startup echo fade explains the lower all-run RMS;
+the rolling RMS and packet peaks verify signal without treating startup
+silence as a failure. The Python suite passed 36 tests; pylint scored
+10/10; C++ formatting and `git diff --check` passed. No smoke-run failure
+or tooling change was required. No generalised new lesson was found; the
+existing startup-fade and transport-transition guidance applied.
+
+Evidence: `build/packet-loss-timing/runs/fade-smoke-20270101/status.json`,
+`main/` and `branch/` (each containing `status.json`, `packets.jsonl`,
+`client.ini`, `client.log`, `server.log` and `jack.log`), plus `pipewire.log`
+and `jack-build.log`. This verifies the ordinary no-loss path at 64/stereo
+only; 128/mono and mismatched server timers were not exercised and remain
+for their explicit later checks. This is connectivity and signal evidence,
+not a timing measurement or recovery-fade verification.
+
 | Client | Server | Why |
 | --- | --- | --- |
 | `main` | `main` | Baseline |
@@ -831,7 +938,8 @@ The fade-in rework reruns single loss in each direction and the wrap/burst
 schedule on the current branch and baseline; see
 [rework item 3](#fade-in-rework-for-steps-15). Verify recovery separately
 from selecting a dropped packet and from silence/interpolation on the
-missing frame itself.
+missing frame itself. The rework completed on 2027-01-01; final evidence
+and the held-recovery diagnostic are recorded [below](#step-3-fade-in-rework-evidence).
 
 The [injector](loss.py) reuses the real client/server and JACK setup from step 2.
 It logs every datagram's action, direction, monotonic timestamp, schedule ID
@@ -901,9 +1009,10 @@ each case. The receiver check records the sequence, matching mode, distance
 from loss/ordinary PCM, receiver timestamp and echo gain. The initial single
 client-to-server branch run `step3-20261227-fixed-single-c2s` failed because
 the echo was still fading; the retained retry accounts for that gain (about
-0.70) and passes. The JACK helper records five positions per stereo frame
-(0, 1, 16, 32 and 63 at 64 samples); these are not the adjacent samples
-needed for the separate recovery-jump investigation. Runs extend observation
+0.70) and passes. The original JACK helper recorded five positions per stereo frame
+(0, 1, 16, 32 and 63 at 64 samples); the rework extends this to eight
+positions, including both sides of the fade and adjacent recovery PCM.
+Runs extend observation
 120 ms after the last selected drop when the requested duration is shorter.
 Evidence for each run is under `build/packet-loss-timing/runs/<run-id>/`.
 The earlier local Step 3 commit `506cabf7` (`3: work in progress`) was not
@@ -912,6 +1021,92 @@ folded into `2c38a6d1735450da09dd487a50509da0755cb25d` (`3: deterministic
 loss injector`), committed at 12:31:44Z; the PR head and local branch both
 pointed to it when reviewed. This commit changes only test tooling and the
 plan; it does not rebuild the pinned application executables.
+
+#### Step 3 fade-in rework evidence
+
+The current-branch runs reused `fade-clean-20270101`: main
+`58f5ab290dc5bc3458dff754789bf7ad810575e9`, branch
+`e23e0602a89b9a7917ce6f72cadfb37d151451dc`, merge base equal to main.
+The tooling checkout was `250695c3e1d6d7ae68bc035267e715fe02d231ce`
+plus uncommitted Step 3 observer/tests and plan changes; no production code
+was changed. The pre-fade control reused the historical `step1-20261221`
+binaries: main `bd8d053231096383f45b8700c796b5cc534de0b3`, branch
+`21f223aca84b787b179753817a9c7a8ffd6810d3`. All runs used the existing
+64/stereo/factor-1 setup, default jitter 10 unless stated, and private
+dummy PipeWire/JACK. The current default server timer emitted paired raw
+frames (about 0.3 ms apart); client JACK remained at 64 samples.
+
+```sh
+python3 test/packet-loss-timing/loss.py --build-id fade-clean-20270101 --run-id fade-loss-final-c2s-20270101 --direction client_to_server --schedule 42 --schedule-id single-42 --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id fade-clean-20270101 --run-id fade-loss-final-s2c-20270101 --direction server_to_client --schedule 42 --schedule-id single-42 --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id fade-clean-20270101 --run-id fade-loss-final-both-20270101 --direction both --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id fade-clean-20270101 --run-id fade-loss-held-c2s-20270101 --direction client_to_server --schedule 42 --schedule-id single-42 --delay-next 16 --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id fade-clean-20270101 --run-id fade-loss-held-s2c-20270101 --direction server_to_client --schedule 42 --schedule-id single-42 --delay-next 16 --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id step1-20261221 --run-id fade-loss-prefade-c2s-20270101 --direction client_to_server --schedule 42 --schedule-id single-42 --pre-fade --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id step1-20261221 --run-id fade-loss-prefade-s2c-20270101 --direction server_to_client --schedule 42 --schedule-id single-42 --pre-fade --dummy-pipewire
+python3 -m unittest discover -s test/packet-loss-timing -p 'test_*.py'
+pylint test/packet-loss-timing/loss.py test/packet-loss-timing/smoke.py test/packet-loss-timing/test_loss.py test/packet-loss-timing/test_smoke.py
+clang-format --dry-run --Werror test/packet-loss-timing/smoke_jack.cpp
+git diff --check
+```
+
+| Run | UTC | Main receiver: missing → recovery | Current branch receiver: missing → recovery |
+| --- | --- | --- | --- |
+| `fade-loss-final-c2s-20270101` | 11:42:28Z–11:42:37Z | silence → ordinary; loss/ordinary RMS 0/0.120854, recovery ordinary/fade RMS 0.000629/0.058416 | interpolation → ordinary; loss/ordinary RMS 0.000650/0.037774, recovery ordinary/fade RMS 0.000669/0.058720 |
+| `fade-loss-final-s2c-20270101` | 11:42:38Z–11:42:47Z | silence → ordinary; loss/ordinary RMS 0/0.125996, recovery ordinary/fade RMS 0.000004/0.074210 | interpolation → ordinary; loss/ordinary RMS 0.000003/0.106641, recovery ordinary/fade RMS 0.000004/0.052764 |
+| `fade-loss-final-both-20270101` | 11:42:47Z–11:42:56Z | 16 drops per direction; echo 8 silent frames per burst, JACK 10 per burst | 16 drops per direction; echo 6 silent frames per burst, JACK 9 per burst |
+| `fade-loss-held-c2s-20270101` | 11:42:56Z–11:43:06Z | silence → ordinary; loss/ordinary RMS 0/0.104856, recovery ordinary/fade RMS 0.000253/0.050820 | interpolation to zero → fade; loss/ordinary RMS 0.000218/0.074623, recovery ordinary/fade RMS 0.058214/0.000287 |
+| `fade-loss-held-s2c-20270101` | 11:43:06Z–11:43:15Z | silence → ordinary; loss/ordinary RMS 0/0.097329, recovery ordinary/fade RMS 0.000003/0.053226 | interpolation to zero → fade; loss/ordinary RMS 0.000002/0.077504, recovery ordinary/fade RMS 0.059498/0.000003 |
+| `fade-loss-prefade-c2s-20270101` (historical pins) | 11:12:23Z–11:12:32Z | silence → ordinary; loss/ordinary RMS 0/0.096566, recovery ordinary/fade RMS 0.000546/0.053130 | pre-fade interpolation → ordinary; loss/ordinary RMS 0.000404/0.115953, recovery ordinary/fade RMS 0.000524/0.053060 |
+| `fade-loss-prefade-s2c-20270101` (historical pins) | 11:15:30Z–11:15:39Z | silence → ordinary; loss/ordinary RMS 0/0.101849, recovery ordinary/fade RMS 0.000004/0.052764 | pre-fade interpolation → ordinary; loss/ordinary RMS 0.000003/0.106586, recovery ordinary/fade RMS 0.000003/0.052736 |
+
+Each final run passed both pairs, forwarded 22 client-to-server and 36
+server-to-client control datagrams per pair, and all server/client/JACK
+children exited 0. The fixed schedule selected sequence 42 once in each
+requested direction; combined loss selected 252–255, 0–3 and 80–87 in both
+directions. The pre-fade `--pre-fade` selector labels the historical branch,
+not a production switch. The echo was observed before reverse loss; its
+gain was about 0.69–0.70 and is retained separately from JACK gain 1.
+The held case queues subsequent audio in order for 16 ms, without dropping
+or modifying it and without delaying control traffic. The current branch
+then showed `interpolation_zero` followed by a faded frame in each
+direction; `main` showed silence followed by an ordinary frame. The
+default case showed that a buffered next frame produced ordinary recovery
+on the current branch, not a fade.
+
+The observer retains input, neighbouring PCM, receiver PCM, prediction and
+distance in `receiver_checks` in each pair's `status.json`. `recovery`
+includes `positions`, `input_samples`, `receiver_samples`,
+`preceding_receiver`, and separate ordinary/fade RMS distances. JACK and
+UDP PCM capture `0,1,2,15,16,32,62,63` at 64 samples: samples 0/1/2
+verify the fade start, 15/16 straddle its end, and 62/63 are adjacent to
+the frame boundary. The output is under
+`build/packet-loss-timing/runs/<run-id>/`: `status.json`,
+`{main,branch}/status.json`, `loss.jsonl`, `packets.jsonl`, `jack.log`,
+`client.log`, `server.log`, `client.ini`, plus `pipewire.log` and
+`jack-build.log`. All 41 Python tooling tests passed; pylint scored 10/10;
+C++ formatting and `git diff --check` passed.
+
+Retained failures:
+
+- `fade-loss-c2s-20270101`: the initial 0.3 ms recovery cutoff excluded a
+  paired echo frame 0.29 ms after the missing frame. The observer now
+  compares the next outgoing echo sequence for immediate recovery; the
+  final `fade-loss-final-c2s-20270101` passed.
+- `fade-loss-jitter1-c2s-20270101`: explicitly setting both jitter settings
+  to 1 caused insufficient JACK signal (main 0; branch rolling RMS
+  0.056/0.045). The diagnostic is not acceptance evidence; the default
+  jitter-10 held-audio runs passed instead.
+- `fade-loss-delayed-{c2s,s2c}-20270101`: delaying only the next frame
+  while forwarding later frames out of order failed branch echo and client
+  recovery checks. The observer now holds subsequent audio in order.
+- `fade-loss-delayed-{c2s,s2c}-retry-20270101`: a race between checking
+  and returning the pending deadline produced a negative `select` timeout.
+  The observer now clamps it to zero; the later ordered-delay runs passed.
+
+This is receiver/PCM and forwarding evidence, not whole-endpoint timing
+or a periodic recovery-jump investigation. No Step 4 or Step 5 work was
+started here.
 
 Run the four pairs in this order of stages:
 

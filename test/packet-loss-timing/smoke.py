@@ -220,6 +220,15 @@ def valid_jack(stats):
             all(stats.get(key, 0) >= 0.08 for key in ("left_window_rms", "right_window_rms")))
 
 
+def client_ini(jitter):
+    """Override both endpoint jitter settings only when explicitly requested."""
+    config = CLIENT_INI
+    if jitter is not None:
+        for name in ("jitbuf", "jitbufserver"):
+            config = config.replace(f"<{name}>10</{name}>", f"<{name}>{jitter}</{name}>")
+    return config
+
+
 class SmokeSession:  # pylint: disable=too-many-instance-attributes
     """Manage a single real client/server pair and a forwarding-only observer."""
 
@@ -248,7 +257,7 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
         self.front.setblocking(False)
         self.back.setblocking(False)
         ini = self.directory / "client.ini"
-        ini.write_text(CLIENT_INI)
+        ini.write_text(client_ini(getattr(self.args, "jitter", None)))
         jack_name = "Jamulus smoke-" + self.name
         commands = {
             "server": [str(self.binary), "-s", "-n", "--noipv6", "--serverbindip4",
@@ -287,7 +296,7 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
 
     def receive(self, packet_log):
         """Forward all datagrams unchanged and inspect validated protocol and raw audio."""
-        for sock in select.select([self.front, self.back], [], [], 0.1)[0]:
+        for sock in select.select([self.front, self.back], [], [], self.receive_timeout())[0]:
             data, address = sock.recvfrom(65535)
             if sock is self.front:
                 if self.client is None:
@@ -302,6 +311,10 @@ class SmokeSession:  # pylint: disable=too-many-instance-attributes
                     raise ValueError("server replied before the client sent a datagram")
                 direction = "server_to_client"
             self.forward(data, direction, packet_log)
+
+    def receive_timeout(self):
+        """Return the maximum wait before the observer must run again."""
+        return 0.1
 
     def forward(self, data, direction, packet_log):
         """Send a datagram to its endpoint and inspect it."""

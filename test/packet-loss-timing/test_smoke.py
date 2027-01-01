@@ -83,6 +83,13 @@ class SmokeTests(unittest.TestCase):
                                            "right_peak": 0.20, "left_window_rms": 0.17,
                                            "right_window_rms": 0.14}))
 
+    def test_optional_jitter_changes_both_endpoint_settings_only_when_requested(self):
+        self.assertEqual(smoke.client_ini(None), smoke.CLIENT_INI)
+        config = smoke.client_ini(1)
+        self.assertIn("<jitbuf>1</jitbuf>", config)
+        self.assertIn("<jitbufserver>1</jitbufserver>", config)
+        self.assertIn("<autojitbuf>0</autojitbuf>", config)
+
 
 if __name__ == "__main__":
     unittest.main()

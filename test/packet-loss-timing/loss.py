@@ -136,8 +136,9 @@ def capture_frames(log):
 
 
 def sample_positions(size):
-    """Return the same five probe positions for UDP and JACK."""
-    return [0, max(0, min(1, size - 1)), size // 4, size // 2, max(0, size - 1)]
+    """Capture adjacent recovery samples and both sides of the 16-sample fade."""
+    return [0, min(1, size - 1), min(2, size - 1), max(0, size // 4 - 1),
+            size // 4, size // 2, max(0, size - 2), max(0, size - 1)]
 
 
 def raw_samples(data, transport, index, positions):
@@ -181,6 +182,22 @@ def predictions(selected, previous, following):
     return result
 
 
+def faded(samples, positions, size, gain):
+    """Apply the endpoint's integer fade to input PCM and then the echo gain."""
+    length = min(size, 16)
+    result = []
+    for channel, values in enumerate(samples):
+        output = []
+        for position, value in zip(positions, values):
+            if position < length:
+                numerator = int(round(value * 32768)) * (position + 1)
+                value = (numerator // length if numerator >= 0 else
+                         -((-numerator) // length)) / 32768
+            output.append(value * gain[channel])
+        result.append(output)
+    return result
+
+
 def best_receiver(records, start, positions, normal, expected):
     """Find the nearest receiver frame and its distance from loss and ordinary PCM."""
     best = {}
@@ -196,18 +213,25 @@ def best_receiver(records, start, positions, normal, expected):
             predicted = distance(record["samples"], prediction)
             if not best or predicted < best["expected"]:
                 best = {"expected": predicted, "label": label, "normal": error,
-                        "timestamp": record["timestamp_ns"]}
+                        "timestamp": record["timestamp_ns"], "samples": record["samples"],
+                        "sequence": record.get("sequence")}
     return count, best or None
 
 
-def receiver_match(selected, previous, following, records, gain):
+def receiver_match(selected, previous, following, records, gain, name):  # pylint: disable=too-many-arguments,too-many-positional-arguments
     """Match a single loss to silence or interpolation, never to an ordinary frame."""
     result = {"sequence": selected["sequence"], "passed": False, "matched": None,
-              "receiver_frames": 0}
+              "receiver_frames": 0, "input_samples": selected.get("samples"),
+              "previous_samples": previous.get("samples") if previous else None,
+              "following_samples": following.get("samples") if following else None}
     if selected.get("samples") is None:
         result["reason"] = "selected PCM unavailable"
         return result
     expected = predictions(selected, previous, following)
+    if name == "main":
+        expected = {"silence": expected["silence"]}
+    elif len(expected) > 1:
+        del expected["silence"]
     normal = [[value * gain[channel] for value in values]
               for channel, values in enumerate(selected["samples"])]
     expected = {label: [[value * gain[channel] for value in values]
@@ -220,12 +244,92 @@ def receiver_match(selected, previous, following, records, gain):
         result["reason"] = "no receiver PCM in the loss window"
         return result
     result.update(expected_distance=best["expected"], normal_distance=best["normal"],
-                  receiver_timestamp_ns=best["timestamp"], matched=best["label"])
+                  receiver_timestamp_ns=best["timestamp"], matched=best["label"],
+                  expected=expected, receiver_samples=best["samples"],
+                  receiver_sequence=best["sequence"])
     if best["expected"] > 0.01 or best["normal"] < best["expected"] + 0.01:
         result["reason"] = "receiver did not distinguish loss from forwarded PCM"
         return result
     result["passed"] = True
     return result
+
+
+def recovery_match(following, missing, records, gain, delayed=False):
+    """Match adjacent receiver PCM to the forwarded recovery or its 16-sample fade."""
+    result = {"passed": False, "matched": None, "receiver_frames": 0}
+    if following is None:
+        result["reason"] = "following PCM unavailable"
+        return result
+    if missing is None or missing.get("receiver_timestamp_ns") is None:
+        result["reason"] = "missing receiver frame unavailable"
+        return result
+    positions = following["positions"]
+    result.update(sequence=following["sequence"], positions=positions,
+                  input_samples=following["samples"])
+    expected = {"ordinary": [[value * gain[channel] for value in values]
+                             for channel, values in enumerate(following["samples"])],
+                "fade": faded(following["samples"], positions, following["size"], gain)}
+    result.update(expected=expected)
+    start = missing["receiver_timestamp_ns"] + 1
+    candidates = [record for record in records if start <= record["timestamp_ns"] <=
+                  missing["receiver_timestamp_ns"] + (30_000_000 if delayed else 6_000_000) and
+                  record.get("positions") == positions and record.get("samples") is not None and
+                  (delayed or missing.get("receiver_sequence") is None or record.get("sequence") ==
+                   (missing["receiver_sequence"] + 1) % 256)]
+    result["receiver_frames"] = len(candidates)
+    if not candidates:
+        result["reason"] = "no adjacent receiver PCM after the missing frame"
+        return result
+    for record in candidates:
+        errors = {label: distance(record["samples"], values) for label, values in expected.items()}
+        if "expected_distance" not in result or min(errors.values()) < result["expected_distance"]:
+            result.update(expected_distance=min(errors.values()),
+                          distances=errors, matched=min(errors, key=errors.get),
+                          receiver_timestamp_ns=record["timestamp_ns"],
+                          receiver_samples=record["samples"],
+                          receiver_sequence=record.get("sequence"))
+    preceding = [record for record in records if missing["receiver_timestamp_ns"] <=
+                 record["timestamp_ns"] < result["receiver_timestamp_ns"] and
+                 record.get("positions") == positions and record.get("samples") is not None]
+    if preceding:
+        record = preceding[-1]
+        result["preceding_receiver"] = {key: record.get(key) for key in
+                                        ("timestamp_ns", "sequence", "samples", "peak")}
+    if result["expected_distance"] > 0.01 or abs(result["distances"]["ordinary"] -
+                                                result["distances"]["fade"]) < 0.01:
+        result["reason"] = "receiver did not distinguish ordinary recovery from a fade"
+        return result
+    result["passed"] = True
+    return result
+
+
+def recovery_expected(name, pre_fade, missing, recovery, delayed):
+    """Classify recovery against the selected revision and missing-frame look-ahead."""
+    if not missing["passed"] or not recovery["passed"]:
+        return None
+    if name == "main" or pre_fade:
+        return recovery["matched"] == "ordinary"
+    if delayed and recovery["matched"] == "fade":
+        return True
+    if missing["matched"] == "interpolation":
+        return recovery["matched"] == "ordinary"
+    if missing["matched"] == "interpolation_zero":
+        return recovery["matched"] == "fade"
+    return None
+
+
+def echo_gain(records, timestamp, peaks):
+    """Estimate each echo gain from the strongest nearby ordinary frames."""
+    gain = [1] * len(peaks)
+    for channel, peak in enumerate(peaks):
+        if peak > 0.05:
+            nearby = [record["peak"][channel] for record in records
+                      if abs(record["timestamp_ns"] - timestamp) <= 30_000_000 and
+                      record["peak"][channel] > 0.05]
+            if nearby:
+                strongest = [value for value in nearby if value >= max(nearby) * 0.95]
+                gain[channel] = statistics.median(strongest) / peak
+    return gain
 
 
 def silent_window(records, start, end, minimum=4):
@@ -242,7 +346,7 @@ def silent_window(records, start, end, minimum=4):
     return best >= minimum, best
 
 
-class LossSession(smoke.SmokeSession):
+class LossSession(smoke.SmokeSession):  # pylint: disable=too-many-instance-attributes
     """Reuse the real smoke pair, replacing only its forwarding policy."""
 
     def __init__(self, name, binary, directory, args, environment):  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -256,6 +360,8 @@ class LossSession(smoke.SmokeSession):
         self.single_targets = {direction: {group[0] for group in args.schedule if len(group) < 4}
                                for direction in directions}
         self.echo_until = 0
+        self.pending = []
+        self.delay_next = {}
 
     def jack_command(self, jack_name):
         """Capture per-callback signal levels when checking client receive loss."""
@@ -291,6 +397,39 @@ class LossSession(smoke.SmokeSession):
                               samples=raw_samples(data, self.transport, index, positions))
             self.echo.append(record)
 
+    def receive_timeout(self):
+        """Flush any delayed recovery frame on time, without delaying control traffic."""
+        now = time.monotonic_ns()
+        while self.pending and self.pending[0][0] <= now:
+            _, data, direction, packet_log = self.pending.pop(0)
+            super().forward(data, direction, packet_log)
+            self.loss_log.write(json.dumps({"action": "forwarded-delayed", "direction": direction,
+                                            "timestamp_ns": time.monotonic_ns(),
+                                            "sequence": data[-1] if self.transport["flags"]
+                                            else None})
+                                + "\n")
+        return min(0.1, max(0, (self.pending[0][0] - time.monotonic_ns()) / 1_000_000_000)) \
+            if self.pending else 0.1
+
+    def delay_audio(self, data, direction, packet_log, decision):
+        """Hold subsequent audio in order after the first delayed recovery frame."""
+        if not self.transport["flags"]:
+            return False
+        for sequence in decision.get("sequences", [decision["sequence"]]):
+            if self.delay_next.pop((direction, sequence), False):
+                self.delay_next[(direction, None)] = True
+                self.loss_log.write(json.dumps({"action": "delayed", "direction": direction,
+                                                "sequence": sequence,
+                                                "delay_ms": self.args.delay_next,
+                                                "deadline_ns": time.monotonic_ns() +
+                                                self.args.delay_next * 1_000_000}) + "\n")
+        if not self.delay_next.get((direction, None), False):
+            return False
+        deadline = time.monotonic_ns() + self.args.delay_next * 1_000_000
+        self.pending.append((deadline, data, direction, packet_log))
+        self.pending.sort(key=lambda entry: entry[0])
+        return True
+
     def forward(self, data, direction, packet_log):
         """Forward control unchanged and log every decision, including dropped audio."""
         decision = self.schedule.decide(data, direction, self.transport)
@@ -312,6 +451,11 @@ class LossSession(smoke.SmokeSession):
             decision["peak"] = smoke.signal(data[-base:], self.transport["channels"])["peak"]
         self.loss_log.write(json.dumps(decision) + "\n")
         if decision["action"] == "drop":
+            if getattr(self.args, "delay_next", 0):
+                for sequence in decision["selected"]:
+                    self.delay_next[(direction, (sequence + 1) % 256)] = True
+            return
+        if decision["kind"] == "audio" and self.delay_audio(data, direction, packet_log, decision):
             return
         super().forward(data, direction, packet_log)
 
@@ -358,17 +502,23 @@ class LossSession(smoke.SmokeSession):
         records = self.echo if direction == "client_to_server" else frames
         gain = [1] * self.transport["channels"]
         if direction == "client_to_server":
-            for channel, peak in enumerate(selected["peak"]):
-                if peak > 0.05:
-                    nearby = [record["peak"][channel] for record in records
-                              if abs(record["timestamp_ns"] - timestamp) <= 30_000_000 and
-                              record["peak"][channel] > 0.05]
-                    if len(nearby) >= 2:
-                        gain[channel] = statistics.median(nearby) / peak
-        result = receiver_match(selected, previous, following, records, gain)
+            gain = echo_gain(records, timestamp, selected["peak"])
+        result = receiver_match(selected, previous, following, records, gain, self.name)
         result["gain"] = gain
         result["receiver"] = ("server echo before reverse loss" if direction == "client_to_server"
                               else "client JACK output")
+        recovery = recovery_match(following, result, records, gain,
+                                  getattr(self.args, "delay_next", 0) > 0)
+        result["recovery"] = recovery
+        recovery["expected_for_revision"] = recovery_expected(
+            self.name, getattr(self.args, "pre_fade", False), result, recovery,
+            getattr(self.args, "delay_next", 0) > 0)
+        if recovery["expected_for_revision"] is False:
+            result["passed"] = False
+            result["reason"] = "recovery did not match the revision's expected behaviour"
+        if not recovery["passed"] and len(self.schedule.groups) == 1:
+            result["passed"] = False
+            result["reason"] = recovery["reason"]
         return result
 
     def group_verification(self, direction, index, frames, result):
@@ -490,7 +640,9 @@ def loss(args, environment):
               "merge_base": manifest["merge_base"], "platform": platform.platform(),
               "timeout": args.timeout, "warmup": args.warmup, "duration": args.duration,
               "schedule_id": args.schedule_id, "groups": args.schedule,
-              "direction": args.direction, "mode": args.mode, "sessions": {}}
+              "direction": args.direction, "mode": args.mode,
+              "pre_fade": args.pre_fade, "jitter": args.jitter, "delay_next_ms": args.delay_next,
+              "sessions": {}}
     smoke.run_pairs(args, environment, status, run_pair)
 
 
@@ -507,6 +659,12 @@ def main():
     parser.add_argument("--schedule", type=parse_schedule, default=DEFAULT_SCHEDULE,
                         help="inclusive comma-separated 0-255 values/ranges; wrap e.g. 252-3")
     parser.add_argument("--schedule-id", default="step3-wrap-and-burst")
+    parser.add_argument("--pre-fade", action="store_true",
+                        help="label an explicitly selected historical branch as un-faded")
+    parser.add_argument("--jitter", type=int, choices=range(1, 21),
+                        help="override client and server jitter blocks (default: 10)")
+    parser.add_argument("--delay-next", type=int, default=0,
+                        help="delay subsequent audio in order after a drop, in milliseconds")
     parser.add_argument("--mode", choices=("sequence", "observed-order"), default="sequence",
                         help="observed-order explicitly selects counterless raw audio only")
     parser.add_argument("--client-prefix", default="", help="e.g. 'pw-jack -p 64'")
@@ -519,6 +677,8 @@ def main():
     try:
         if args.timeout <= 0 or args.warmup <= 0 or args.duration <= 0:
             raise ValueError("timeout, warmup and duration must be positive")
+        if args.delay_next < 0:
+            raise ValueError("delay-next must not be negative")
         if args.mode == "observed-order":
             raise ValueError("observed-order is a unit-tested legacy fallback; "
                              "real endpoint verification requires negotiated sequence numbers")

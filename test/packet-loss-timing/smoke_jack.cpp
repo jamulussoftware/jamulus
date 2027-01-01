@@ -18,8 +18,9 @@
 
 namespace
 {
-constexpr double           PI      = 3.14159265358979323846;
-volatile std::sig_atomic_t stopped = 0;
+constexpr double           PI        = 3.14159265358979323846;
+constexpr unsigned int     POSITIONS = 8;
+volatile std::sig_atomic_t stopped   = 0;
 
 void Stop ( int ) { stopped = 1; }
 
@@ -30,8 +31,8 @@ struct Ports
         unsigned int frame;
         long long    time;
         double       peak[2];
-        unsigned int positions[5];
-        float        samples[2][5];
+        unsigned int positions[POSITIONS];
+        float        samples[2][POSITIONS];
     };
 
     jack_port_t*                    out[2];
@@ -61,9 +62,12 @@ int Process ( jack_nframes_t frames, void* arg )
         const unsigned int last = frames ? frames - 1 : 0;
         frame.positions[0]      = 0;
         frame.positions[1]      = std::min ( 1u, last );
-        frame.positions[2]      = frames / 4;
-        frame.positions[3]      = frames / 2;
-        frame.positions[4]      = last;
+        frame.positions[2]      = std::min ( 2u, last );
+        frame.positions[3]      = std::min ( frames / 4 > 0 ? frames / 4 - 1 : 0, last );
+        frame.positions[4]      = std::min ( frames / 4, last );
+        frame.positions[5]      = frames / 2;
+        frame.positions[6]      = last > 0 ? last - 1 : 0;
+        frame.positions[7]      = last;
     }
     for ( unsigned int channel = 0; channel < 2; channel++ )
     {
@@ -86,7 +90,7 @@ int Process ( jack_nframes_t frames, void* arg )
         frame.peak[channel] = peak / 1000000.0;
         if ( ports.capture )
         {
-            for ( unsigned int i = 0; i < 5; i++ )
+            for ( unsigned int i = 0; i < POSITIONS; i++ )
             {
                 frame.samples[channel][i] = frames ? in[frame.positions[i]] : 0;
             }
@@ -198,8 +202,8 @@ int main ( int argc, char** argv )
             while ( previousFrame < frames )
             {
                 const auto& frame = ports.history[previousFrame % ports.history.size()];
-                std::printf ( "frame index=%u time_ns=%lld left_peak=%.6f right_peak=%.6f positions=%u,%u,%u,%u,%u "
-                              "left_samples=%.6f,%.6f,%.6f,%.6f,%.6f right_samples=%.6f,%.6f,%.6f,%.6f,%.6f\n",
+                std::printf ( "frame index=%u time_ns=%lld left_peak=%.6f right_peak=%.6f positions=%u,%u,%u,%u,%u,%u,%u,%u "
+                              "left_samples=%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f right_samples=%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",
                               frame.frame,
                               frame.time,
                               frame.peak[0],
@@ -209,16 +213,25 @@ int main ( int argc, char** argv )
                               frame.positions[2],
                               frame.positions[3],
                               frame.positions[4],
+                              frame.positions[5],
+                              frame.positions[6],
+                              frame.positions[7],
                               frame.samples[0][0],
                               frame.samples[0][1],
                               frame.samples[0][2],
                               frame.samples[0][3],
                               frame.samples[0][4],
+                              frame.samples[0][5],
+                              frame.samples[0][6],
+                              frame.samples[0][7],
                               frame.samples[1][0],
                               frame.samples[1][1],
                               frame.samples[1][2],
                               frame.samples[1][3],
-                              frame.samples[1][4] );
+                              frame.samples[1][4],
+                              frame.samples[1][5],
+                              frame.samples[1][6],
+                              frame.samples[1][7] );
                 previousFrame++;
                 ports.read.store ( previousFrame, std::memory_order_release );
             }

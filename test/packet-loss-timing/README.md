@@ -9,8 +9,9 @@ Licensed under AGPL 3.0 or any later version. See COPYING for details.
 This directory is reserved for tooling and evidence to assess worst-case timing
 for raw-audio packet-loss interpolation on `packet-loss-interpolation`. It
 contains build, smoke, loss and channel-level timing tooling plus the shared
-Step 5 probe implementation. Step 5 production boundaries and calibration
-are implemented and have passed. The matrix runner is not implemented.
+Step 5 probe implementation. The original Steps 1–5 were completed; their
+fade-in rework is tracked separately and is not complete. The matrix runner
+is not implemented.
 Step 6 is broken down [below](#step-6-matrix-runner-and-evidence-format).
 Implement and verify **one numbered step per turn**,
 unless a step explicitly says it can be run in parallel. An agent should not
@@ -18,8 +19,10 @@ start the next step after completing its assigned step.
 
 ## Recovery fade-in revision (2026-12-31)
 
-The branch tip `e23e0602a89b9a7917ce6f72cadfb37d151451dc` changes production
-behaviour after the earlier evidence was collected. The earlier branch pin
+The production revision `e23e0602a89b9a7917ce6f72cadfb37d151451dc` changes
+behaviour after the earlier evidence was collected. The current branch tip
+`6f446afa0f0ea07fa122916a09f054bbee2946d2` adds only test/tooling and plan
+changes after that revision. The earlier branch pin
 `21f223aca84b787b179753817a9c7a8ffd6810d3` remains the pre-fade control;
 do not relabel its results as the current branch. The new code returns a flag
 from `CChannel::ProcessRawAudio()` when a received frame follows a concealed
@@ -33,9 +36,19 @@ changes. These facts are implemented in [channel.cpp](../../src/channel.cpp),
 [client.cpp](../../src/client.cpp) and [server.cpp](../../src/server.cpp).
 
 Earlier Step 1–5 builds, smoke, loss and timing evidence are historical only.
-Before running Step 6 or later against the current branch, rebuild it with a
-fresh ID, retain the old pin for comparison, and rerun the applicable Step
-4/5 checks on the current revision. Step 6's required clean run can stay on
+Before running Step 6 or later against the current branch, complete the
+[fade-in rework checklist](#fade-in-rework-for-steps-15) for all five steps:
+fresh clean and instrumented builds, connected smoke, loss verification,
+channel timing and calibration. The current production fade is unconditional;
+there is no production build flag to select it. The older branch remains the
+control for behaviour without a fade, not a no-fade build of the current
+production revision. The Qt harness currently gates fade-specific tests on
+`RAW_FADE_IN_SAMPLES` to overlay it on that older revision. The rework must
+ensure the current-revision tests exercise the fade without a feature or
+test-build flag and without conditional compilation for the fade itself.
+Keep any compatibility gating confined to a separately labelled legacy
+control if needed; it must not guard the current-revision fade tests.
+Step 6's required clean run can stay on
 the pinned `main` for runner verification, but it is not evidence for the
 fade. The matrix must explicitly select the current branch for current-branch
 acceptance; include pre-fade branch controls for changed results rather than
@@ -58,7 +71,8 @@ after recorder export. Record that boundary difference, and do not treat
 server `receive-raw` as a measurement of the fade itself.
 
 The current branch QtTest passed 69 entries; the same harness overlaid on
-the pre-fade branch passed 65 and on pinned `main` with
+the pre-fade branch passed 65 and on pinned `main`
+`bd8d053231096383f45b8700c796b5cc534de0b3` with
 `CONFIG+=rawaudio_baseline` passed 57. These are Qt 6.11.2 release runs on
 Linux; each retained 52 timing JSONL files (not all callbacks or executable
 timing). The commands and logs are under
@@ -67,7 +81,10 @@ Python tooling suite passed 36 tests; pylint and C++ formatting passed.
 The instrumented builds for pinned `main` and the current branch passed
 under `fade-instrumented-20261231`; both client and server startup checks
 also passed. The initial attempts retained a tracked overlay mismatch and a
-porcelain-status marker failure before retrying.
+porcelain-status marker failure before retrying. These checks do not establish
+a fresh clean build, connected smoke/loss, or connected Step 5 calibration for
+the fade revision. The successful `step5-calibration-manual-20261227` used
+the pre-fade branch; it is not current-branch calibration.
 The build helper now explicitly updates tracked overlay files from the
 tooling checkout and preserves Git's leading status marker; unrelated
 tracked changes are still rejected.
@@ -90,6 +107,111 @@ pylint test/packet-loss-timing/build.py test/packet-loss-timing/production.py te
 clang-format --dry-run --Werror test/rawaudio_receive.h test/tst_rawaudio.cpp
 git diff --check
 ```
+
+### Fade-in rework for Steps 1–5
+
+This is a second itemisation, not a replacement for the original step
+acceptance criteria. Preserve the original pins and runs; use a fresh ID for
+each rework build or run, record the actual application revision and tooling
+checkout separately, and retain failures. Use
+`e23e0602a89b9a7917ce6f72cadfb37d151451dc` as the current production pin
+and `21f223aca84b787b179753817a9c7a8ffd6810d3` as the historical pre-fade
+control unless a newer production revision is explicitly selected and
+recorded. Pin `main` to `bd8d053231096383f45b8700c796b5cc534de0b3` for
+comparability; current local `main` and the branch merge base are
+`58f5ab290dc5bc3458dff754789bf7ad810575e9`. If selecting that newer
+`main` instead, also build and report the merge-base control. The rework
+column in the implementation table tracks this checklist, not the December
+original completion marks.
+
+1. **Step 1 – clean builds and startup.** Build fresh clean `main` and
+   fade-enabled `branch` binaries under a new ID; do not reuse
+   `step1-20261221` as current-branch evidence. Run both client and server
+   startup checks, retain manifest, build logs and versions, and record the
+   pinned main/branch revisions and tooling checkout. Use the same release
+   configuration as the original clean baseline. The instrumented build
+   already retained under `fade-instrumented-20261231` is separate; it does
+   not satisfy this clean-build requirement.
+2. **Step 2 – connected no-loss smoke.** Run the real client/server smoke
+   against the fresh clean build for `main`/`main` and `branch`/`branch`.
+   Verify final raw negotiation and a non-silent signal in both UDP
+   directions and JACK, and retain teardown. The ordinary no-loss path must
+   remain unchanged. The earlier 64/stereo smoke is a prerequisite; keep
+   128/mono coverage and mismatched server timers separately labelled if
+   exercised here, or leave them for the later explicit cases.
+3. **Step 3 – deterministic loss and receiver verification.** Rerun the
+   injector on the fresh clean branch and pinned main: single loss 42 in
+   each direction and the combined wrap/burst schedule, forwarding controls
+   and retaining receiver evidence, logs and teardown. Verify the single
+   loss reaches the receiver as loss, then verify recovery, not just a
+   dropped datagram: `main` fills the missing frame with silence, the
+   pre-fade branch interpolates it, and both copy the recovered frame
+   un-faded. The current branch must show a fade on recovery only when the
+   last missing frame had no next-frame look-ahead. Keep
+   client-to-server echo gain and server-to-client client output distinct;
+   inspect the echo before reverse loss when both directions are selected.
+   Retain adjacent recovery PCM where needed rather than inferring it from
+   a peak or a receiver match on the missing frame alone. The existing
+   fixed injector is sufficient for this rework; periodic loss remains the
+   separate jump investigation, not a prerequisite to Step 6.
+4. **Step 4 – channel timing and PCM.** Retain and, where needed, rerun
+   the current branch, historical pre-fade branch and pinned baseline with
+   separate output directories and the applicable adapter. Use the current
+   branch's default test build without a fade-in feature/test flag or
+   conditional compilation for the fade itself. If legacy compatibility
+   guards are needed, isolate them from the current-revision tests (for
+   example, in a separate explicitly labelled legacy adapter); do not use
+   the guarded overlay as a substitute for this requirement. Keep
+   ordinary packets, missing-frame interpolation, single recovery with
+   next-frame unavailable, next-frame-buffered recovery, alternating loss,
+   bursts and sustained loss followed by recovery, reset/transport changes,
+   and mono/stereo at 64/128. Ensure fixture schedules distinguish a last
+   missing frame with look-ahead from one ending in silence; do not call a
+   buffered recovery a fade case. The 69/65/57 December runs are retained
+   partial evidence; add any missing explicit cases and record what was
+   rerun. The channel harness is not evidence for whole-endpoint or server
+   timer conversion/recorder ordering.
+5. **Step 5 – instrumented builds and connected calibration.** Retain or
+   rebuild `fade-instrumented-20261231` only with a fresh ID if tooling or
+   application changes; its December build/startup passed, but it is only
+   partial evidence. Rerun connected clean-versus-instrumented comparison
+   for the current branch and pinned main: disabled, probe-only and record
+   modes, standalone probe overhead, matched short loss in both directions
+   and bounded contention, preserving cadence, complete callback counts,
+   teardown and failures. Use the fresh clean build for comparison and
+   record probe boundaries: client `receive-raw` includes its fade; server
+   `receive-raw` ends after queuing it, and server `callback` includes the
+   fade after recorder export. Keep external JACK intervals distinct from
+   clean application callback durations. The current branch must exercise
+   recovery with the fade unconditionally; historical `21f223ac` is the
+   control for un-faded recovery, not a production flag. The plan's
+   64/128 server-timer mismatches are explicit endpoint checks: for a
+   64-sample raw client with a 128-sample server timer include recovery in
+   the second block; for a 128-sample raw client with a 64-sample server
+   timer verify the actual received frame and output cadence. Record
+   unavailable cases explicitly; do not mark the rework complete if a
+   required check was skipped or relabel historical calibration.
+
+Example rework invocations (substitute a unique date/ID on each retry;
+retain the prior output and the actual commands in the history):
+
+```sh
+main=bd8d053231096383f45b8700c796b5cc534de0b3
+branch=e23e0602a89b9a7917ce6f72cadfb37d151451dc
+python3 test/packet-loss-timing/build.py build --build-id fade-clean-YYYYMMDD --jobs 2 --main "$main" --branch "$branch"
+python3 test/packet-loss-timing/build.py check --build-id fade-clean-YYYYMMDD --dummy-pipewire
+python3 test/packet-loss-timing/smoke.py --build-id fade-clean-YYYYMMDD --run-id fade-smoke-YYYYMMDD --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id fade-clean-YYYYMMDD --run-id fade-loss-c2s-YYYYMMDD --direction client_to_server --schedule 42 --schedule-id single-42 --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id fade-clean-YYYYMMDD --run-id fade-loss-s2c-YYYYMMDD --direction server_to_client --schedule 42 --schedule-id single-42 --dummy-pipewire
+python3 test/packet-loss-timing/loss.py --build-id fade-clean-YYYYMMDD --run-id fade-loss-both-YYYYMMDD --direction both --dummy-pipewire
+python3 test/packet-loss-timing/calibration.py --run-id fade-calibration-YYYYMMDD --clean-build-id fade-clean-YYYYMMDD --instrumented-build-id fade-instrumented-20261231 --dummy-pipewire --duration 4 --loss
+```
+
+The QtTest commands and comparison runs are retained above; use fresh
+output directories for reruns. The example connected commands use the
+existing 64/stereo setup; record separate runs or explicit tooling changes
+for the additional recovery and mismatched-timer checks. The calibration
+command as written is a starting point, not proof of those extra cases.
 
 ## Agent hand-off and knowledge persistence
 
@@ -170,6 +292,11 @@ Step 6 adds the matrix-specific limitations and interface below.
   when passive capture is unavailable, a forward-only loopback relay is a
   viable unprivileged observation method, but it must not silently become a
   loss injector or be mistaken for a zero-overhead measurement.
+- A test-only compatibility guard is not a production fade switch. The
+  current branch fades unconditionally when the receive flag is set; a
+  pre-fade branch pin is the control for no fade. Keep current-branch
+  test runs separate from any legacy overlay that needs conditional
+  compilation, and do not report an old pin as the current branch.
 - The JACK helper's optional `--frames` capture can verify a client receive
   loss without production instrumentation. It records frame index, monotonic
   timestamp, stereo peaks and five stereo PCM sample positions: the callback
@@ -184,6 +311,9 @@ Step 6 adds the matrix-specific limitations and interface below.
   frames and compare both silence and interpolation. The observed echo may
   itself be dropped by a simultaneous server-to-client schedule: inspect it
   before applying that second loss, not only in the forwarded packet list.
+- The server's connection/startup fade-in gain is separate from the raw
+  recovery fade. The recovery fade also happens after recorder export and
+  before mixing; a recorder capture is not an observation of the faded mix.
 - Keep application revisions separate from the tooling revision. Step 3's
   real runs reused Step 1's pinned application binaries; committing or
   rebasing the test tooling did not rebuild those binaries. Record both
@@ -289,13 +419,26 @@ turn. Start on **Linux** using a headless server and real clients, with dummy
 JACK if necessary. Windows/macOS and real audio devices are follow-up
 platform checks, not prerequisites for the initial Linux implementation.
 
+### Original Steps 1–5 and fade-in rework
+
+| Step | Scope for one turn | Done when | Original completion | Fade-in rework completed |
+| --- | --- | --- | --- | --- |
+| 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. | ✅ | — |
+| 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ | — |
+| 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | ✅ | — |
+| 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | ✅ | Partial: December QtTest; rework checklist remains |
+| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them, without implementing the matrix runner or running a full matrix. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | ✅ | Partial: December build/startup; connected rework remains |
+
+The rework column is separate from original completion: `—` means no
+current-revision rework evidence for that step; `Partial` means only the
+listed evidence exists. Follow the [rework checklist](#fade-in-rework-for-steps-15)
+before starting Step 6; do not carry forward historical runs as current
+evidence.
+
+### Later steps (unchanged original completion tracking)
+
 | Step | Scope for one turn | Done when | &nbsp; |
 | --- | --- | --- | --- |
-| 1. Build clean executables | Add build tooling for `main` and `branch`; do not implement instrumentation or history automation yet. | Both builds pass and can start in client and server modes; the commands, commit IDs and output paths are recorded. If `main` has moved since divergence, also build the base as a control. | ✅ |
-| 2. Run a no-loss smoke test | Add the smallest setup to start a headless server and a real client, and verify raw audio and a non-silent signal. | One `main`/`main` session and one `branch`/`branch` session connect; both directions have verified raw audio and signal, and the commands and logs are retained. | ✅ |
-| 3. Add a deterministic loss injector | Implement and test the test-side UDP injector or equivalent hook, without adding timing probes. | A fixed schedule can drop selected audio packets by direction and sequence number, forward control traffic unchanged, and log forwarded/dropped packets. Test wrap and the no-sequence fallback; verify a selected drop reaches the receive path as a loss. | ✅ |
-| 4. Add channel-level timing tests | Extend QtTest for the exact loss cases and a comparable receive/processing boundary for both versions. | The focused timing tests pass on both versions, distinguish the required cases and emit timing samples outside the timed region. The baseline need not expose a new helper. | ✅ |
-| 5. Add comparable instrumentation | Add equivalent hot-path probes to both versions and a way to build their instrumented variants; calibrate them, without implementing the matrix runner or running a full matrix. | `main-instrumented` and `branch-instrumented` build; a probe-only calibration and clean-versus-instrumented comparison are recorded, including any added contention. | ✅ |
 | 6. Add the matrix runner and evidence format | Add tooling to select and run one pair, direction and scenario and to collect its outputs; see the [Step 6 hand-off](#step-6-matrix-runner-and-evidence-format). | One clean scenario can be run by a documented command and produces the evidence files defined below, with a clear pass/fail and teardown. A full matrix run is not required yet. | &nbsp; |
 | 7. Run the clean matrix | Run all four pairs with no loss, then deterministic loss in each direction and both directions; cover 64/128 samples and mono/stereo, and repeat scenarios. | All required combinations have results or explicit failures; repeat runs, logs and loss verification are retained. No instrumentation is used for acceptance. | &nbsp; |
 | 8. Run the instrumented matrix | Repeat the same matrix with the matching instrumented builds, using the same schedules and settings. | Diagnostic results are recorded and compared with step 7; differences attributable to probes are identified or marked unresolved. | &nbsp; |
@@ -310,9 +453,11 @@ but does not replace their acceptance criteria.
 
 If a prerequisite is missing, implement or rerun only the failing step and
 report the blocker; do not silently skip it. For a separate agent turn, select
-one step by number. Once tooling exists, a timing run may select one scenario
-from that step and record it as a partial run; it must not claim that the
-whole step is complete.
+one step by number. For the fade-in rework, select a numbered item from the
+rework checklist and record it in that step's rework column; do not start
+Step 6 before the required Steps 1–5 rework is complete. Once tooling exists,
+a timing run may select one scenario from that step and record it as a partial
+run; it must not claim that the whole step is complete.
 
 ## A. Build comparable executables
 
@@ -329,9 +474,12 @@ configuration, compiler, Qt version, flags and target platform. Record the
 commit IDs and build commands; if `main` has moved since the branch diverged,
 also build and report the branch's base commit as a control for unrelated
 changes. If a divergence is found, pin the `main` commit for the comparison
-rather than silently switching baselines mid-run. For Step 5, use the pinned
-application revisions from Step 1 for comparability, not the current branch
-tip, which also contains test-only commits. The current `main` and branch
+rather than silently switching baselines mid-run. For original Step 5, use
+the pinned application revisions from Step 1 for comparability, not the
+branch tip, which also contains test-only commits. For fade-in rework, use
+the fresh Step 1 clean build and pin the current production revision
+`e23e0602a89b9a7917ce6f72cadfb37d151451dc`; retain the old branch pin as
+the pre-fade control. The current `main` and branch
 merge base is `58f5ab290dc5bc3458dff754789bf7ad810575e9`; its only change
 relative to the pinned main is to `src/util.h`. A separate base control is
 not required for the Step 5 comparison with the pinned main; if building
@@ -382,7 +530,11 @@ git merge-base refs/heads/main refs/heads/packet-loss-interpolation
 | Step 5 production-overlay build retry; pinned revisions | 2026-12-27 | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-boundaries2-20261227`; both built and passed startup |
 | Step 5 final instrumented build; pinned application revisions | 2026-12-27T15:29:51Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `21f223aca84b787b179753817a9c7a8ffd6810d3` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `step5-final-20261227`; tooling checkout `496b204afb7208d464971295dbec0bd50579eca8` plus uncommitted Step 5 changes |
 | Step 5 tooling committed; Step 6 plan clarified (no build) | 2026-12-27T17:38:47Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `b79c9e0e3293d794f2c60959f86f13d4c7a6825c` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | Working checkout `b79c9e0e3293d794f2c60959f86f13d4c7a6825c` plus uncommitted plan; no new build |
-| Recovery fade-in: current and pre-fade QtTest; no new executable build | 2026-12-31 | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `fade-20261231`; current checkout plus uncommitted compatibility updates; historical pin `21f223aca84b787b179753817a9c7a8ffd6810d3` |
+| Recovery fade-in: current and pre-fade QtTest; no new executable build | 2026-12-31 | `bd8d053231096383f45b8700c796b5cc534de0b3` (pinned baseline checkout) | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `bd8d053231096383f45b8700c796b5cc534de0b3` (pinned comparison) | `fade-20261231`; current checkout plus uncommitted compatibility updates; historical pin `21f223aca84b787b179753817a9c7a8ffd6810d3`; local `main`/branch merge base was `58f5ab290dc5bc3458dff754789bf7ad810575e9` |
+| Recovery fade-in: instrumented build attempt failed; tracked branch overlay hash mismatch | 2026-12-31T19:32:59Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `fade-instrumented-20261231`; `manifest-attempt-1.json` |
+| Recovery fade-in: instrumented build retry failed; Git status marker on main checkout | 2026-12-31T19:36:18Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `fade-instrumented-20261231`; `manifest-attempt-2.json` |
+| Recovery fade-in: instrumented build passed; both client/server startup checks passed | 2026-12-31T19:38:58Z | `bd8d053231096383f45b8700c796b5cc534de0b3` | `e23e0602a89b9a7917ce6f72cadfb37d151451dc` | `bd8d053231096383f45b8700c796b5cc534de0b3` | `fade-instrumented-20261231`; build passed `19:40:55Z`; startup `19:41:35Z`; tooling checkout `e23e0602a89b9a7917ce6f72cadfb37d151451dc` plus uncommitted overlay/tooling changes |
+| Recovery fade-in: compatibility and plan updates committed; no new executable build | 2026-12-31T19:44:40Z | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `6f446afa0f0ea07fa122916a09f054bbee2946d2` | `58f5ab290dc5bc3458dff754789bf7ad810575e9` | `ec51515de258afdd7a17b9dc5900e56dbcd7cbba` (test compatibility), then `6f446afa0f0ea07fa122916a09f054bbee2946d2` (plan/tooling); production still `e23e0602a89b9a7917ce6f72cadfb37d151451dc` |
 
 Provide a way to build matching **instrumented** variants, `main-instrumented`
 and `branch-instrumented`. The clean builds are the acceptance baseline; the
@@ -423,6 +575,10 @@ session and temporary runtime directory. It uses the system configuration
 user-specific mandatory modules, and stops the daemon on exit. To use an
 already running JACK/PipeWire instance instead, omit it and pass
 `--client-prefix 'pw-jack -p 64'`.
+
+For the fade-in rework, use a new build ID and explicit `--main`/`--branch`
+pins as itemised [above](#fade-in-rework-for-steps-15); the fresh clean build
+is a separate prerequisite from the retained instrumented build.
 
 The `step1-20261221` clean builds passed for `main`
 (`bd8d053231096383f45b8700c796b5cc534de0b3`) and `branch`
@@ -506,6 +662,10 @@ the setting alone. See [settings.cpp](../../src/settings.cpp#L629),
 [util.h](../../src/util.h#L524).
 
 ### Step 2: connected Linux smoke test
+
+The fade-in rework reruns this connected check on the fresh clean build;
+see [rework item 2](#fade-in-rework-for-steps-15). Historical smoke evidence
+does not verify the current branch.
 
 Step 1's `check` command only starts each binary separately: the server gets
 no client, and the client gets no `-c` argument. It waits for startup log
@@ -667,6 +827,12 @@ the current `main` tip. Evidence:
 
 ### Step 3: deterministic UDP loss injector
 
+The fade-in rework reruns single loss in each direction and the wrap/burst
+schedule on the current branch and baseline; see
+[rework item 3](#fade-in-rework-for-steps-15). Verify recovery separately
+from selecting a dropped packet and from silence/interpolation on the
+missing frame itself.
+
 The [injector](loss.py) reuses the real client/server and JACK setup from step 2.
 It logs every datagram's action, direction, monotonic timestamp, schedule ID
 and sequence/observed order where applicable to `loss.jsonl`. CRC-validated
@@ -770,11 +936,16 @@ above for the small setup; the full-load comparison can be limited to
 
 ### Step 4: channel-level timing tests (complete)
 
+The original implementation is complete; the current-branch fade-in rework
+is partial. See [rework item 4](#fade-in-rework-for-steps-15) for the
+explicit recovery cases and the current/default versus legacy test paths.
+
 This step adds comparable QtTest timing coverage; it does not add production
 instrumentation or run the executable matrix. The original
-[QtTest harness](../tst_rawaudio.cpp) tested behaviour only; it now
-has eight branch-specific behaviour cases, three shared receive tests and
-52 timing rows. The fixture preallocates its packet and receive buffers and
+[QtTest harness](../tst_rawaudio.cpp) tested behaviour only; the original
+Step 4 had eight branch-specific behaviour cases, three shared receive tests
+and 52 timing rows. The fade revision adds four branch-specific tests
+described above. The fixture preallocates its packet and receive buffers and
 initialises a fixed four-frame jitter buffer. The existing
 [qmake project](../rawaudio.pro) is available on the pinned branch revision
 `21f223aca84b787b179753817a9c7a8ffd6810d3`, but the pinned `main` revision
@@ -1004,6 +1175,10 @@ failed before compilation; the commands above use absolute paths instead.
 
 ### Step 5: comparable executable instrumentation (complete)
 
+The original implementation and historical calibration are complete; the
+fade-in rework is partial. See [rework item 5](#fade-in-rework-for-steps-15)
+for the fresh connected calibration and timer-mismatch requirements.
+
 Implement only Step 5 in this turn. Its output is a reproducible build mode
 and calibration evidence, not the Step 6 matrix runner or a claim of
 whole-endpoint acceptance. Reuse [Step 4's timing boundary](#step-4-channel-level-timing-tests-complete),
@@ -1016,9 +1191,11 @@ machine-readable evidence here.
 
 1. **Make the build mode reproducible.** Extend `build.py` with an explicit
    instrumented mode and separate build ID; keep the clean mode unchanged.
-   Pin `--main bd8d053231096383f45b8700c796b5cc534de0b3` and
-   `--branch 21f223aca84b787b179753817a9c7a8ffd6810d3` for comparison
-   with Step 1. Use new isolated checkouts, not the clean Step 1 sources;
+   For the original comparison pin `--main bd8d053231096383f45b8700c796b5cc534de0b3`
+   and `--branch 21f223aca84b787b179753817a9c7a8ffd6810d3`.
+   For fade-in rework use the current production pin from the checklist and
+   the matching fresh clean build; do not reuse that old branch as current.
+   Use new isolated checkouts, not the clean Step 1 sources;
    the helper currently rejects tracked modifications, so make the overlay
    explicit and validate it rather than disabling that guard. The overlay
    must be sourced from the tooling checkout and applied identically to both
@@ -1441,8 +1618,10 @@ cannot measure clean Jamulus callback duration; the 128-sample connected
 cycle, mixed raw/Opus executable control, real devices and other platforms
 were not run; no CPU/RAM/host resource series was recorded (the matrix
 specification requires it later); and the short dummy-JACK calibration is
-not a worst-case or every-frame acceptance test. The next work is Step 6,
-not another Step 5 implementation turn.
+not a worst-case or every-frame acceptance test. The next original work was
+Step 6. The later fade-in revision requires the separate Steps 1–5 rework
+above before Step 6; this does not reopen the original Step 5 implementation
+as uncompleted.
 
 The final manifest records these overlay hashes (the earlier table above
 describes only the original points 1/2 build):
@@ -1461,7 +1640,10 @@ Implement only Step 6 in this turn. The output is a reusable one-scenario
 runner and one verified clean run, not the full matrix, a timing conclusion
 or a Step 5 rerun. The suggested interface and commands below are not yet
 implemented; `matrix.py` and `test_matrix.py` do not exist yet. The order
-of the work is:
+of the work is listed below. Before starting it, complete the
+[Steps 1–5 fade-in rework](#fade-in-rework-for-steps-15). The original
+`main` verification below may still use its old clean build solely to test
+the runner; it does not count as current-branch or fade evidence.
 
 1. **Select and start one pair.** Add `matrix.py`, reusing
    [build.py](build.py), [smoke.py](smoke.py), [loss.py](loss.py) and
@@ -1473,7 +1655,9 @@ of the work is:
    same-revision run. Keep the existing smoke and loss entry points and their
    default same-revision runs working. Resolve both paths from the build ID
    and record the selected commands, actual paths and application versions in
-   the manifest. Expose `--direction client_to_server|server_to_client|both|none`;
+   the manifest. Record the full application branch revision and whether it
+   is current/fade-enabled or the pre-fade control; do not silently switch
+   between build IDs for a comparison. Expose `--direction client_to_server|server_to_client|both|none`;
    `none` is valid only for `no-loss`, and loss scenarios require a direction
    other than `none`. The direction names are from the existing injector.
    Use one headless server and one real JACK client for Step 6; no multi-client
@@ -1503,6 +1687,9 @@ of the work is:
    frame size; an explicit `--client-prefix` must not be silently changed.
    The smoke setup currently hard-codes 64/stereo; generalise its INI,
    raw checks and signal checks, preserving its defaults and existing tests.
+   For the current branch, default recovery fade is unconditional; do not
+   add a production fade selector. Keep legacy test guards separate from
+   runner selectors, and do not infer recovery from the frame-size setting.
    The JACK helper already registers stereo ports; for mono, validate the
    channel that Jamulus actually transmits/receives, not a second channel
    that does not exist in raw packets. The transport is raw only when its
@@ -1510,8 +1697,9 @@ of the work is:
    that the helper's measured JACK buffer, negotiated samples/channels and
    48 kHz agree. Keep 64/stereo as the one required real Step 6 run; use
    focused tests for the other selectors and leave real 128/mono coverage
-   to Step 7, explicitly unverified until then. Reordering, delay, jitter
-   availability and legacy observed-order selection remain separate cases;
+   to Step 7, explicitly unverified until then, except for the explicit
+   mismatched server-timer recovery checks in rework Step 5. Reordering,
+   delay, jitter availability and legacy observed-order selection remain separate cases;
    do not relabel a fixed drop as a reorder or delay.
 
 3. **Retain evidence in the matrix layout.** Use the exact top-level files
@@ -1537,6 +1725,12 @@ of the work is:
    each target where possible and label any incomplete receiver check
    explicitly; do not let a group-level heuristic produce a false failure
    for branch interpolation or a false success for an unverified frame.
+   For current-branch scenarios, distinguish the missing frame from its
+   recovery: record next-frame buffered/unavailable and whether the fade
+   was verified when applicable; a fade must not be inferred from silence
+   or an ordinary frame match. For the required pinned-main run there is
+   no fade, so label that verification as baseline, not as current-branch
+   recovery evidence.
    `status.json` must distinguish operational pass from receiver or timing
    evidence that was unavailable; failed attempts retain their logs and
    teardown, and never overwrite an existing run ID.
@@ -1562,6 +1756,9 @@ of the work is:
    Validate selector/formatting with focused tests; do not run an
    instrumented scenario in Step 6. The Step 5 probe is opt-in and defaults
    to disabled; never mix an instrumented and clean binary in a pair.
+   The current client's `receive-raw` includes its fade; the server's ends
+   after queuing it, while server `callback` includes the fade after recorder
+   export. Preserve these boundary descriptions in instrumented evidence.
    Clean acceptance remains the later Step 7 concern; if clean
    whole-callback duration cannot be observed externally, report that as
    unavailable rather than treating external intervals as proof.
@@ -1623,6 +1820,49 @@ of the work is:
    when its single real run and evidence checks pass; then stop, without
    starting Step 7 or adding the unrelated nftables fix.
 
+### Later-step fade-in updates (Steps 7–11)
+
+These add current-branch requirements in situ; they do not change the
+later table's original completion tracking or start any later step now.
+
+- **Step 7 – clean matrix.** Run the required four pairs and directions
+  with the fresh current-branch clean build. For changed results, retain
+  explicitly labelled pre-fade branch controls under separate build/run IDs;
+  do not mix revisions in one comparison. Include single loss with next
+  frame unavailable and recovery, bursts of 2/3/5 and sustained loss followed
+  by recovery, alternating losses, and a next-frame-buffered control.
+  Cover mono/stereo at 64/128. Include a 64-sample raw client in a
+  128-sample server timer (recovery in the second block) and a 128-sample
+  raw client in a 64-sample server timer; record the separate client/server
+  frame sizes and observed cadence. Verify the client output and server mix
+  separately from unmodified recorder input. Do not call clean whole-callback
+  acceptance measured if only external JACK intervals were available.
+- **Step 8 – instrumented matrix.** Match Step 7's current-branch build
+  selection, loss schedules, directions, frame/channel combinations and
+  timer mismatches, with separate pre-fade controls for changed results.
+  Keep client `receive-raw`, server `receive-raw` and server `callback`
+  boundaries distinct as specified above; do not compare the server raw
+  span as though it included the fade. Report per-endpoint recorder
+  completeness and any probe overhead separately from the feature.
+- **Step 9 – scaling and stress.** Include current-branch recovery under
+  simultaneous loss and compare pinned main and, where relevant, the
+  pre-fade branch. Retain the 64/128 server timer modes and thread modes;
+  record whether every affected client is raw and whether next frames were
+  available. A sequential channel fixture is not evidence of global server
+  mutex contention or scheduling.
+- **Step 10 – controls and report.** Retain separate current-branch and
+  pre-fade labels; compare changed recovery observations with no-loss
+  controls and report client output, server mix and recorder input
+  independently. The separate periodic recovery-jump investigation remains
+  distinct from the fixed-schedule timing matrix and optional 2% loss
+  control. Do not claim it independently reproduced the reviewer’s jumps
+  without adjacent PCM and a defined metric.
+- **Step 11 – revision history automation.** Preserve original and rework
+  completion separately; retain full application and tooling revisions,
+  build/run IDs, and an explicit current/pre-fade label. When a revision
+  changes, append evidence without relabelling historical runs; record the
+  pinned comparison baseline separately from local `main` if they differ.
+
 ## C. Deterministic loss and timing cases
 
 Extend the existing [QtTest harness](../tst_rawaudio.cpp) for exact
@@ -1673,6 +1913,17 @@ Cover these cases for 64- and 128-sample raw frames, mono and stereo:
 | Near-empty and full jitter buffers | Different availability and look-ahead outcomes |
 | No sequence numbers | Legacy mode: no look-ahead; falls back to zero endpoints |
 
+For fade-in rework and later current-branch runs, distinguish the final
+missing frame ending in silence from one whose next frame was buffered. The
+first received frame is faded only in the former case; the latter is an
+un-faded look-ahead control. The alternating fixture currently queues each
+next frame, so it does not by itself test fade after an unavailable next
+frame. For the fade-enabled branch, also assert adjacent PCM across the
+recovery boundary, no added delay and that later ordinary frames are
+unmodified. For bursts, add an unavailable-next-frame recovery schedule
+alongside the existing buffered control; do not treat either as proof of
+the other.
+
 Use a fixed jitter-buffer size for comparable runs. Test automatic resizing
 separately: it can allocate and copy, so report it separately from steady-state
 concealment. Include a mixed raw/Opus workload as a control.
@@ -1719,7 +1970,9 @@ adjacent-sample trace. To investigate independently:
   replace the timing tests. Step 4’s comparable boundary remains `GetData()`
   plus receive-side processing on both versions. The current branch has
   implemented a fade; do not report it as merely a proposal or assume that
-  the reviewer's jump count verifies it.
+  the reviewer's jump count verifies it. The periodic reproduction and
+  adjacent-PCM jump metric remain separate work, not a requirement to
+  complete Steps 1–5 rework or start Step 6.
 
 Use these server workloads in increasing order:
 
@@ -1750,6 +2003,11 @@ Use equivalent probes at equivalent boundaries on `main` and `branch`:
 - Branch only: optionally add a separate probe around `ProcessRawAudio()` and
   the look-ahead. It has no corresponding helper on `main`; never treat that
   branch-only measurement as a like-for-like baseline.
+- The current branch's client `receive-raw` span includes the recovery fade.
+  The server's `receive-raw` span ends after queuing the fade; its whole
+  callback includes the actual fade after recorder export and before mixing.
+  Keep these boundaries distinct in the evidence and do not measure the
+  recorder's unmodified input as though it were the faded mix.
 - Record a separate `GetData()` timing where practical, and note mutex
   contention separately. The server holds a global mutex across decoding;
   network reception and decoding can contend. Add a concurrent receive-side
@@ -1801,6 +2059,10 @@ and server timer scheduling separately.
   raw/Opus controls separate. If an overrun occurs, preserve the trace and
   identify whether the time was in copying, concealment, lock contention,
   buffer resizing, scheduling or unrelated work before attributing it.
+- For recovery-specific results keep the current-branch and pre-fade branch
+  pins separate, and distinguish a missing frame from its first recovered
+  frame. Retain the next-frame availability and whether recovery PCM was
+  observed at the client, server mix or unmodified recorder input.
 - Use real audio hardware on supported platforms where possible. Dummy JACK
   can exercise the pipeline, but cannot establish real-device scheduling
   behaviour; report that limitation. The existing [test project](../rawaudio.pro)
@@ -1851,7 +2113,8 @@ build/packet-loss-timing/
 
 - `manifest.json`: run ID, step and scenario, UTC start/end, `main`, branch
   and merge-base IDs, executable paths and build IDs, command lines, tooling
-  checkout revision, client and server versions, platform/toolchain/audio
+  checkout revision, client and server versions, current/fade or pre-fade
+  branch role, platform/toolchain/audio
   backend, frame sizes (client and server separately), channels, jitter
   settings, client count, thread mode and CPU affinity. Include clean versus
   instrumented mode, the selected pair and direction, schedule ID and groups,
@@ -1864,7 +2127,10 @@ build/packet-loss-timing/
   record for no loss; include a verification summary (or a separate
   `loss_verification` object in `status.json`) showing whether selected
   losses reached the receiver path and control traffic was forwarded. Do not
-  claim receiver verification for no loss or for unverified targets.
+  claim receiver verification for no loss or for unverified targets. For
+  current-branch recovery scenarios retain next-frame availability and
+  separate missing-frame/recovery evidence; identify whether any adjacent
+  PCM is client output, server mix or unmodified recorder input.
 - `timing.jsonl`: timestamp, endpoint, probe/callback name, source,
   sample kind, duration in nanoseconds, cycle deadline, start-to-start
   interval where applicable, and separate `overrun` and `interval_overrun`
@@ -1879,7 +2145,9 @@ build/packet-loss-timing/
   intervals; do not add nested JACK/application spans together. Retain
   every whole callback for instrumented acceptance and record recorder
   completeness, dropped samples and expected/observed counts. The external
-  helper's start count is not a production callback count.
+  helper's start count is not a production callback count. For the current
+  branch, label the distinct fade boundary of client/server `receive-raw`
+  and the server whole callback as specified in Section D.
 - `resources.jsonl`: timestamp, process/host, CPU utilisation and its basis
   (per-core or host-normalised), RSS, peak RSS where available, major page
   faults where available, host available RAM and swap activity, and the
@@ -1893,7 +2161,8 @@ build/packet-loss-timing/
   loss verification, resource summaries, failures, unavailable checks and
   teardown status for each process. An operational pass is distinct from
   every-frame acceptance. Preserve failed attempts and logs; never present a
-  partial run as a completed matrix.
+  partial run as a completed matrix. Label fade/recovery verification and
+  its observation point separately from operational and timing status.
 
 The implementation should add build/run tooling and timing tests alongside
 this document, and record reproducible commands and evidence when it runs.

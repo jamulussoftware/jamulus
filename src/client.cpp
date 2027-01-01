@@ -1733,16 +1733,9 @@ void CClient::ProcessAudioDataIntern ( CVector<int16_t>& vecsStereoSndCrd )
         }
         else if ( bRawAudioIsSupported )
         {
-            // RAW audio
-            if ( pCurCodedData != nullptr )
+            if ( Channel.ProcessRawAudio ( &vecsStereoSndCrd[j], iOPUSFrameSizeSamples, iNumAudioChannels, pCurCodedData ) )
             {
-                // copy raw audio data
-                memcpy ( &vecsStereoSndCrd[j], pCurCodedData, iCeltNumCodedBytes );
-            }
-            else
-            {
-                // missing audio - fill with silence
-                memset ( &vecsStereoSndCrd[j], 0, iCeltNumCodedBytes );
+                CChannel::FadeInRawAudio ( &vecsStereoSndCrd[j], iOPUSFrameSizeSamples, iNumAudioChannels );
             }
         }
     }

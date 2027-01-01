@@ -69,6 +69,9 @@
 #define FADE_IN_NUM_FRAMES                2250
 #define FADE_IN_NUM_FRAMES_DBLE_FRAMESIZE 1125
 
+// number of samples over which raw audio is faded in after a gap that ended in silence
+#define RAW_FADE_IN_SAMPLES 16
+
 enum EPutDataStat
 {
     PS_GEN_ERROR,
@@ -96,6 +99,15 @@ public:
     EPutDataStat PutAudioData ( const CVector<uint8_t>& vecbyData, const int iNumBytes, const CHostAddress& RecHostAddr );
 
     EGetDataStat GetData ( CVector<uint8_t>& vecbyData, const int iNumBytes );
+
+    // Copy a received raw frame, or conceal it if pbyData is null using the next
+    // buffered frame or silence as the endpoint. Call once per raw frame, in order,
+    // directly after GetData(); no extra jitter is added.
+    // returns true if this received frame follows a gap that ended in silence: the
+    // caller then has to call FadeInRawAudio() on it before it is played or mixed
+    bool ProcessRawAudio ( int16_t* psFrame, const int iNumSamples, const int iNumCh, const uint8_t* pbyData );
+
+    static void FadeInRawAudio ( int16_t* psFrame, const int iNumSamples, const int iNumCh );
 
     void PrepAndSendPacket ( CHighPrioSocket* pSocket, const CVector<uint8_t>& vecbyNPacket, const int iNPacketLen );
 
@@ -192,6 +204,8 @@ public:
 protected:
     bool ProtocolIsEnabled();
 
+    bool PeekNextRawSamples ( int16_t* psOut, const int iNumCh );
+
     void ResetNetworkTransportProperties()
     {
         // set it to a state were no decoding is ever possible (since we want
@@ -203,6 +217,13 @@ protected:
         iCeltNumCodedBytes    = CELT_MINIMUM_NUM_BYTES;
         iNumAudioChannels     = 1; // mono
         bUseSequenceNumber    = false;
+        ResetRawAudioHistory();
+    }
+
+    void ResetRawAudioHistory()
+    {
+        sLastRawSample[0] = sLastRawSample[1] = 0;
+        bRawFadeIn                            = false;
     }
 
     // connection parameters
@@ -221,6 +242,15 @@ protected:
     bool             bDoAutoSockBufSize;
     bool             bUseSequenceNumber;
     uint8_t          iSendSequenceNumber;
+
+    // last raw PCM sample per channel emitted for this client (packet loss
+    // concealment endpoint; zero is the correct initial value because that is
+    // what the stream is before any audio arrives)
+    std::atomic<int16_t> sLastRawSample[2] = { { 0 }, { 0 } };
+
+    // the last concealed raw frame ended in silence because the next frame had not
+    // arrived, so the next received frame has to be faded in
+    std::atomic<bool> bRawFadeIn{ false };
 
     // network output conversion buffer
     CConvBuf<uint8_t> ConvBuf;

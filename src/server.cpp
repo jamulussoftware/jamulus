@@ -183,6 +183,7 @@ CServer::CServer ( const int          iNewMaxNumChan,
     vecNumAudioChannels.Init ( iMaxNumChannels );
     vecNumFrameSizeConvBlocks.Init ( iMaxNumChannels );
     vecUseDoubleSysFraSizeConvBuf.Init ( iMaxNumChannels );
+    veciRawFadeInPos.Init ( iMaxNumChannels );
     vecAudioComprType.Init ( iMaxNumChannels );
 
     for ( i = 0; i < iMaxNumChannels; i++ )
@@ -743,6 +744,29 @@ void CServer::OnTimer()
 
         for ( int iChanCnt = 0; iChanCnt < iNumClients; iChanCnt++ )
         {
+            // export the audio data for recording purpose
+            if ( JamController.GetRecordingEnabled() )
+            {
+                const int iCurChanID = vecChanIDsCurConChan[iChanCnt];
+
+                emit AudioFrame ( iCurChanID,
+                                  vecChannels[iCurChanID].GetName(),
+                                  vecChannels[iCurChanID].GetAddress(),
+                                  vecNumAudioChannels[iChanCnt],
+                                  vecvecsData[iChanCnt] );
+            }
+
+            // only the mixes get the fade-in, the recording keeps the audio as received
+            if ( veciRawFadeInPos[iChanCnt] >= 0 )
+            {
+                CChannel::FadeInRawAudio ( &vecvecsData[iChanCnt][veciRawFadeInPos[iChanCnt]],
+                                           SYSTEM_FRAME_SIZE_SAMPLES,
+                                           vecNumAudioChannels[iChanCnt] );
+            }
+        }
+
+        for ( int iChanCnt = 0; iChanCnt < iNumClients; iChanCnt++ )
+        {
             // get actual ID of current channel
             const int iCurChanID = vecChanIDsCurConChan[iChanCnt];
 
@@ -753,16 +777,6 @@ void CServer::OnTimer()
             if ( bSendChannelLevels )
             {
                 ConnLessProtocol.CreateCLChannelLevelListMes ( vecChannels[iCurChanID].GetAddress(), vecChannelLevels, iNumClients );
-            }
-
-            // export the audio data for recording purpose
-            if ( JamController.GetRecordingEnabled() )
-            {
-                emit AudioFrame ( iCurChanID,
-                                  vecChannels[iCurChanID].GetName(),
-                                  vecChannels[iCurChanID].GetAddress(),
-                                  vecNumAudioChannels[iChanCnt],
-                                  vecvecsData[iChanCnt] );
             }
 
             // processing without multithreading
@@ -870,6 +884,8 @@ void CServer::DecodeReceiveData ( const int iChanCnt, const int iNumClients )
         DoubleFrameSizeConvBufIn[iCurChanID].SetBufferSize ( DOUBLE_SYSTEM_FRAME_SIZE_SAMPLES * vecNumAudioChannels[iChanCnt] );
         DoubleFrameSizeConvBufOut[iCurChanID].SetBufferSize ( DOUBLE_SYSTEM_FRAME_SIZE_SAMPLES * vecNumAudioChannels[iChanCnt] );
     }
+
+    veciRawFadeInPos[iChanCnt] = -1;
 
     // select the opus decoder and raw audio frame length
     if ( vecAudioComprType[iChanCnt] == CT_OPUS )
@@ -1007,15 +1023,15 @@ void CServer::DecodeReceiveData ( const int iChanCnt, const int iNumClients )
                                                    iClientFrameSizeSamples );
                 }
             }
-            else if ( pCurCodedData != nullptr )
-            {
-                // copy received raw data stream
-                memcpy ( &vecvecsData[iChanCnt][iOffset], pCurCodedData, iCeltNumCodedBytes );
-            }
             else
             {
-                // lost packet - fill with silence
-                memset ( &vecvecsData[iChanCnt][iOffset], 0, iCeltNumCodedBytes );
+                if ( vecChannels[iCurChanID].ProcessRawAudio ( &vecvecsData[iChanCnt][iOffset],
+                                                               iClientFrameSizeSamples,
+                                                               vecNumAudioChannels[iChanCnt],
+                                                               pCurCodedData ) )
+                {
+                    veciRawFadeInPos[iChanCnt] = iOffset;
+                }
             }
         }
 
